@@ -688,6 +688,14 @@ def get_taste_stats() -> dict[str, Any]:
     }
 
 
+def get_setting(key: str, default: str = "") -> str:
+    return get_settings().get(key, default)
+
+
+def set_setting(key: str, value: str) -> None:
+    update_settings({key: str(value)})
+
+
 def get_or_create_sync_token() -> str:
     """Возвращает случайный 32+ байтовый токен сопряжения (создаёт при первом вызове)."""
     import secrets
