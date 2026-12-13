@@ -1234,44 +1234,73 @@
   });
 
   // Каталог готового ИИ-караоке сообщества (Community Hub) с поиском по названию и автору
+  const DEFAULT_COMMUNITY_HUB_URL = "https://pulse-lyrics-hub.lyrics-hub-cloudflare.workers.dev";
+  function getEffectiveHubUrl() {
+    try {
+      const saved = JSON.parse(localStorage.getItem("pulse_mobile_api_cfg") || "{}");
+      const raw = String(saved.hubUrl || "").trim().replace(/\/+$/, "");
+      if (raw) return raw;
+    } catch {}
+    return DEFAULT_COMMUNITY_HUB_URL;
+  }
+
+  function openMobileTab(tabName) {
+    document.querySelector(`.tab-btn[data-tab="${tabName}"]`)?.click();
+  }
+
   async function loadMobileHubCatalog(query = "") {
     const box = document.getElementById("m-hub-list");
     const searchRow = document.getElementById("m-hub-search-row");
     const btn = document.getElementById("m-btn-hub-catalog");
     if (!box) return;
-    const cfg = loadMobileApiCfg();
-    const hub = (cfg.hubUrl || "").trim().replace(/\/+$/, "");
-    if (!hub) {
-      toast("Укажите URL Community Hub во вкладке «Синк»");
-      return;
-    }
+    const hub = getEffectiveHubUrl();
     if (btn) btn.disabled = true;
     if (searchRow) searchRow.classList.remove("hidden");
     box.classList.remove("hidden");
-    box.innerHTML = `<div class="sub">Загрузка каталога Hub...</div>`;
+    box.textContent = "";
+    const loadingEl = document.createElement("div");
+    loadingEl.className = "sub";
+    loadingEl.textContent = "Загрузка каталога Hub...";
+    box.appendChild(loadingEl);
     try {
       const url = `${hub}/api/hub/list?limit=50` + (query ? `&q=${encodeURIComponent(query)}` : "");
       const resp = await fetch(url);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       const tracks = data.tracks || [];
-      box.innerHTML = "";
+      box.textContent = "";
       if (!tracks.length) {
-        box.innerHTML = `<div class="sub">${query ? "Ничего не найдено по запросу." : "В базе ИИ-караоке пока нет треков."}</div>`;
+        const emptyEl = document.createElement("div");
+        emptyEl.className = "sub";
+        emptyEl.textContent = query ? "Ничего не найдено по запросу." : "В базе ИИ-караоке пока нет треков.";
+        box.appendChild(emptyEl);
       } else {
         tracks.forEach((tr) => {
           const row = document.createElement("div");
           row.className = "track";
           row.style.height = "46px";
           const localTr = state.tracksById[tr.track_id];
-          const badge = localTr ? "Офлайн" : "Hub";
-          row.innerHTML = `
-            <div style="min-width:0;flex:1;">
-              <div class="title">${escapeHtml(tr.title)}</div>
-              <div class="sub">${escapeHtml(tr.artist)}</div>
-            </div>
-            <span class="sub" style="flex-shrink:0;">${badge}</span>
-          `;
+
+          const info = document.createElement("div");
+          info.style.minWidth = "0";
+          info.style.flex = "1";
+          const tEl = document.createElement("div");
+          tEl.className = "title";
+          tEl.textContent = tr.title || tr.track_id;
+          const aEl = document.createElement("div");
+          aEl.className = "sub";
+          aEl.textContent = tr.artist || "";
+          info.appendChild(tEl);
+          info.appendChild(aEl);
+
+          const badgeEl = document.createElement("span");
+          badgeEl.className = "sub";
+          badgeEl.style.flexShrink = "0";
+          badgeEl.textContent = localTr ? "Офлайн" : "Hub";
+
+          row.appendChild(info);
+          row.appendChild(badgeEl);
+
           row.addEventListener("click", async () => {
             try {
               const lr = await fetch(`${hub}/api/hub/lyrics/${encodeURIComponent(tr.track_id)}`);
@@ -1284,7 +1313,7 @@
                 state.tracksById[localTr.id] = localTr;
                 state.queue = [localTr];
                 await playAt(0);
-                switchTab("karaoke");
+                openMobileTab("karaoke");
                 toast("Запущено с караоке из Hub!");
               } else {
                 const previewTr = {
@@ -1295,7 +1324,7 @@
                   lyrics_data: ldata.lines || [],
                 };
                 renderKaraoke(previewTr);
-                switchTab("karaoke");
+                openMobileTab("karaoke");
                 toast("Караоке загружено с Hub (для аудио добавьте трек на ПК и синхронизируйте)");
               }
             } catch (e) {
@@ -1307,7 +1336,11 @@
       }
       if (btn) btn.textContent = "Скрыть";
     } catch (err) {
-      box.innerHTML = `<div class="sub">Нет связи с Hub (${escapeHtml(err.message)})</div>`;
+      box.textContent = "";
+      const errEl = document.createElement("div");
+      errEl.className = "sub";
+      errEl.textContent = `Нет связи с Hub (${err.message})`;
+      box.appendChild(errEl);
     } finally {
       if (btn) btn.disabled = false;
     }
