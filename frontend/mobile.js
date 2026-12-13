@@ -1248,12 +1248,182 @@
     document.querySelector(`.tab-btn[data-tab="${tabName}"]`)?.click();
   }
 
+  async function hubFetchJson(pathAndQuery) {
+    const hub = getEffectiveHubUrl();
+    // 1. Прямой запрос к Cloudflare Hub (таймаут 3.5с)
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 3500);
+      const resp = await fetch(`${hub}${pathAndQuery}`, { signal: ctrl.signal });
+      clearTimeout(t);
+      if (resp.ok) return await resp.json();
+    } catch {}
+    // 2. Fallback через прокси ПК по Wi-Fi (работает даже без VPN на телефоне!)
+    if (state.pcUrl) {
+      const resp = await fetch(`${state.pcUrl}${pathAndQuery}`, {
+        headers: getPcAuthHeaders(),
+        cache: "no-store",
+      });
+      if (resp.ok) return await resp.json();
+      throw new Error(`PC proxy HTTP ${resp.status}`);
+    }
+    throw new Error("Нет связи с Hub (включите VPN или подключите ПК по Wi-Fi)");
+  }
+
+  function buildTrackWebUrl(trackId) {
+    if (trackId && trackId.startsWith("youtube:")) {
+      return `https://www.youtube.com/watch?v=${trackId.slice(8)}`;
+    }
+    return "";
+  }
+
+  function buildTrackThumbUrl(trackId) {
+    if (trackId && trackId.startsWith("youtube:")) {
+      return `https://i.ytimg.com/vi/${trackId.slice(8)}/hqdefault.jpg`;
+    }
+    return "";
+  }
+
+  async function playHubTrack(tr, ldata) {
+    const localTr = state.tracksById[tr.track_id];
+    if (localTr) {
+      localTr.lyrics_type = "ai_synced";
+      localTr.lyrics_data = ldata.lines || [];
+      await idbPut(STORE_TRACKS, localTr);
+      state.tracksById[localTr.id] = localTr;
+      state.queue = [localTr];
+      await playAt(0);
+      openMobileTab("karaoke");
+      toast("Играет офлайн с караоке из Hub");
+      return;
+    }
+
+    const webUrl = buildTrackWebUrl(tr.track_id);
+    const pcTok = (localStorage.getItem(PC_TOKEN_KEY) || "").trim();
+    if (state.pcUrl && webUrl) {
+      const streamTr = {
+        id: tr.track_id,
+        title: tr.title || tr.track_id,
+        artist: tr.artist || "",
+        duration: tr.duration || 0,
+        lyrics_type: "ai_synced",
+        lyrics_data: ldata.lines || [],
+      };
+      state.queue = [streamTr];
+      state.currentIndex = 0;
+      document.getElementById("m-title").textContent = streamTr.title;
+      document.getElementById("m-artist").textContent = streamTr.artist;
+      renderKaraoke(streamTr);
+      openMobileTab("karaoke");
+      const streamUrl = `${state.pcUrl}/api/stream?url=${encodeURIComponent(webUrl)}&token=${encodeURIComponent(pcTok)}`;
+      try {
+        await audio.playUrl(streamUrl, { crossfade: false });
+        document.getElementById("m-play").innerHTML = ICON_PAUSE;
+        toast("Стрим с ПК + караоке из Hub");
+      } catch (e) {
+        toast(`Ошибка воспроизведения: ${e.message}`);
+      }
+      return;
+    }
+
+    const previewTr = {
+      id: tr.track_id,
+      title: tr.title,
+      artist: tr.artist,
+      lyrics_type: "ai_synced",
+      lyrics_data: ldata.lines || [],
+    };
+    renderKaraoke(previewTr);
+    openMobileTab("karaoke");
+    toast("Караоке загружено. Для прослушивания подключите ПК по Wi-Fi.");
+  }
+
+  async function saveHubTrackOffline(tr, btnEl) {
+    if (!state.pcUrl) {
+      toast("Для сохранения в офлайн подключите ПК по Wi-Fi во вкладке «Синк»");
+      return;
+    }
+    const webUrl = buildTrackWebUrl(tr.track_id);
+    if (!webUrl) {
+      toast("Этот трек нельзя подготовить автоматически — добавьте его в плейлист на ПК");
+      return;
+    }
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "...";
+    }
+    toast(`Скачиваю «${tr.title}» в офлайн...`);
+    try {
+      const ldata = await hubFetchJson(`/api/hub/lyrics/${encodeURIComponent(tr.track_id)}`);
+      const prepResp = await fetch(`${state.pcUrl}/api/sync/prepare-track`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getPcAuthHeaders() },
+        body: JSON.stringify({
+          id: tr.track_id,
+          title: tr.title || tr.track_id,
+          artist: tr.artist || "",
+          duration: tr.duration || 0,
+          webpage_url: webUrl,
+          thumbnail: buildTrackThumbUrl(tr.track_id),
+        }),
+      });
+      if (!prepResp.ok) throw new Error(`HTTP ${prepResp.status}`);
+      const prep = await prepResp.json();
+
+      const mediaCache = await caches.open(MEDIA_CACHE);
+      const audioResp = await fetch(`${state.pcUrl}${prep.audio_url}`, { headers: getPcAuthHeaders() });
+      if (!audioResp.ok) throw new Error(`Audio HTTP ${audioResp.status}`);
+      await mediaCache.put(prep.audio_url, audioResp);
+
+      if (prep.cover_url) {
+        try {
+          const covResp = await fetch(`${state.pcUrl}${prep.cover_url}`, { headers: getPcAuthHeaders() });
+          if (covResp.ok) await mediaCache.put(prep.cover_url, covResp);
+        } catch {}
+      }
+
+      const savedTr = {
+        id: tr.track_id,
+        title: tr.title || tr.track_id,
+        artist: tr.artist || "",
+        duration: tr.duration || 0,
+        audio_url: prep.audio_url,
+        cover_url: prep.cover_url || null,
+        prepared: true,
+        lyrics_type: "ai_synced",
+        lyrics_data: ldata.lines || [],
+        updated_at: new Date().toISOString(),
+      };
+      await idbPut(STORE_TRACKS, savedTr);
+
+      // Добавляем в локальный офлайн-плейлист «Из Hub»
+      const hubPlId = "hub_saved_offline";
+      let hubPl = state.playlists.find((p) => p.id === hubPlId);
+      if (!hubPl) {
+        hubPl = { id: hubPlId, name: "Сохранено из Hub", track_ids: [] };
+      }
+      if (!hubPl.track_ids.includes(savedTr.id)) {
+        hubPl.track_ids.unshift(savedTr.id);
+      }
+      await idbPut(STORE_PLAYLISTS, hubPl);
+      await loadFromIndexedDB();
+      renderOffline();
+      if (btnEl) btnEl.textContent = "Офлайн";
+      toast(`«${savedTr.title}» сохранён для офлайн-прослушивания!`);
+    } catch (err) {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = "⬇";
+      }
+      toast(`Ошибка сохранения: ${err.message}`);
+    }
+  }
+
   async function loadMobileHubCatalog(query = "") {
     const box = document.getElementById("m-hub-list");
     const searchRow = document.getElementById("m-hub-search-row");
     const btn = document.getElementById("m-btn-hub-catalog");
     if (!box) return;
-    const hub = getEffectiveHubUrl();
     if (btn) btn.disabled = true;
     if (searchRow) searchRow.classList.remove("hidden");
     box.classList.remove("hidden");
@@ -1263,10 +1433,8 @@
     loadingEl.textContent = "Загрузка каталога Hub...";
     box.appendChild(loadingEl);
     try {
-      const url = `${hub}/api/hub/list?limit=50` + (query ? `&q=${encodeURIComponent(query)}` : "");
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
+      const pathAndQuery = `/api/hub/list?limit=50` + (query ? `&q=${encodeURIComponent(query)}` : "");
+      const data = await hubFetchJson(pathAndQuery);
       const tracks = data.tracks || [];
       box.textContent = "";
       if (!tracks.length) {
@@ -1278,7 +1446,7 @@
         tracks.forEach((tr) => {
           const row = document.createElement("div");
           row.className = "track";
-          row.style.height = "46px";
+          row.style.height = "52px";
           const localTr = state.tracksById[tr.track_id];
 
           const info = document.createElement("div");
@@ -1293,44 +1461,45 @@
           info.appendChild(tEl);
           info.appendChild(aEl);
 
-          const badgeEl = document.createElement("span");
-          badgeEl.className = "sub";
-          badgeEl.style.flexShrink = "0";
-          badgeEl.textContent = localTr ? "Офлайн" : "Hub";
+          const actions = document.createElement("div");
+          actions.style.display = "flex";
+          actions.style.gap = "6px";
+          actions.style.flexShrink = "0";
 
-          row.appendChild(info);
-          row.appendChild(badgeEl);
+          const playBtn = document.createElement("button");
+          playBtn.className = "btn";
+          playBtn.style.padding = "5px 9px";
+          playBtn.textContent = "▶";
+          playBtn.title = "Послушать";
 
-          row.addEventListener("click", async () => {
+          const saveBtn = document.createElement("button");
+          saveBtn.className = "btn";
+          saveBtn.style.padding = "5px 9px";
+          saveBtn.textContent = localTr ? "Офлайн" : "⬇";
+          saveBtn.disabled = Boolean(localTr);
+          saveBtn.title = "Сохранить для офлайн-прослушивания";
+
+          const doPlay = async (ev) => {
+            ev.stopPropagation();
             try {
-              const lr = await fetch(`${hub}/api/hub/lyrics/${encodeURIComponent(tr.track_id)}`);
-              if (!lr.ok) throw new Error(`HTTP ${lr.status}`);
-              const ldata = await lr.json();
-              if (localTr) {
-                localTr.lyrics_type = "ai_synced";
-                localTr.lyrics_data = ldata.lines || [];
-                await idbPut(STORE_TRACKS, localTr);
-                state.tracksById[localTr.id] = localTr;
-                state.queue = [localTr];
-                await playAt(0);
-                openMobileTab("karaoke");
-                toast("Запущено с караоке из Hub!");
-              } else {
-                const previewTr = {
-                  id: tr.track_id,
-                  title: tr.title,
-                  artist: tr.artist,
-                  lyrics_type: "ai_synced",
-                  lyrics_data: ldata.lines || [],
-                };
-                renderKaraoke(previewTr);
-                openMobileTab("karaoke");
-                toast("Караоке загружено с Hub (для аудио добавьте трек на ПК и синхронизируйте)");
-              }
+              const ldata = await hubFetchJson(`/api/hub/lyrics/${encodeURIComponent(tr.track_id)}`);
+              await playHubTrack(tr, ldata);
             } catch (e) {
-              toast(`Ошибка загрузки караоке: ${e.message}`);
+              toast(`Ошибка: ${e.message}`);
             }
+          };
+
+          info.addEventListener("click", doPlay);
+          playBtn.addEventListener("click", doPlay);
+          saveBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            saveHubTrackOffline(tr, saveBtn);
           });
+
+          actions.appendChild(playBtn);
+          actions.appendChild(saveBtn);
+          row.appendChild(info);
+          row.appendChild(actions);
           box.appendChild(row);
         });
       }

@@ -1001,6 +1001,90 @@ async def api_hub_list(q: str = Query(""), limit: int = Query(50, ge=1, le=100))
     return {"tracks": out, "total": len(out)}
 
 
+@app.get("/api/hub/lyrics/{track_id:path}")
+async def api_hub_get_lyrics_proxy(track_id: str) -> dict[str, Any]:
+    """Проксирует запрос караоке с Community Hub (для Android по Wi-Fi без VPN)."""
+    settings = db.get_settings()
+    hub_url = settings.get("community_hub_url", "").strip().rstrip("/")
+    if not hub_url:
+        raise HTTPException(status_code=404, detail="Hub URL не задан.")
+    proxy = settings.get("proxy", "").strip()
+    client_kwargs: dict[str, Any] = {"timeout": 8.0, "follow_redirects": True}
+    if proxy:
+        client_kwargs["proxy"] = proxy
+    try:
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            resp = await client.get(f"{hub_url}/api/hub/lyrics/{track_id}")
+            if resp.status_code != 200:
+                raise HTTPException(status_code=resp.status_code, detail="Караоке не найдено в Hub.")
+            return resp.json()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Нет связи с Community Hub.") from exc
+
+
+class PrepareSingleTrackRequest(BaseModel):
+    id: str = Field(..., min_length=3, max_length=120)
+    title: str = Field(..., min_length=1, max_length=250)
+    artist: str = Field(default="", max_length=200)
+    duration: int = Field(default=0, ge=0, le=7200)
+    webpage_url: str = Field(default="")
+    thumbnail: str = Field(default="")
+
+
+@app.post("/api/sync/prepare-track")
+async def api_sync_prepare_track(payload: PrepareSingleTrackRequest) -> dict[str, Any]:
+    """Подготавливает 1 трек (MP3 + обложка) для мгновенного сохранения в офлайн на Android."""
+    from backend.offline_sync_service import (
+        _prepare_single_track_sync,
+        is_cover_prepared,
+        is_track_prepared,
+        safe_audio_filename,
+        safe_cover_filename,
+    )
+
+    tid = payload.id.strip()
+    webpage_url = payload.webpage_url.strip()
+    thumb = payload.thumbnail.strip()
+    source = "youtube"
+    if tid.startswith("youtube:"):
+        vid = tid.split(":", 1)[1]
+        if not webpage_url:
+            webpage_url = f"https://www.youtube.com/watch?v={vid}"
+        if not thumb:
+            thumb = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    elif tid.startswith("soundcloud:"):
+        source = "soundcloud"
+
+    if not webpage_url:
+        raise HTTPException(status_code=400, detail="Не удалось определить ссылку на трек.")
+
+    tr = {
+        "id": tid,
+        "source": source,
+        "title": payload.title.strip(),
+        "artist": payload.artist.strip(),
+        "duration": payload.duration,
+        "thumbnail": thumb,
+        "webpage_url": webpage_url,
+    }
+    try:
+        await asyncio.to_thread(_prepare_single_track_sync, tr, with_ai_karaoke=False)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Не удалось подготовить аудиофайл.") from exc
+
+    if not is_track_prepared(tid):
+        raise HTTPException(status_code=502, detail="Аудиофайл не был сохранён.")
+
+    return {
+        "ok": True,
+        "id": tid,
+        "audio_url": f"/api/sync/file/audio/{safe_audio_filename(tid)}",
+        "cover_url": f"/api/sync/file/covers/{safe_cover_filename(tid)}" if is_cover_prepared(tid) else None,
+    }
+
+
 @app.post("/api/lyrics/hub/vote")
 async def api_hub_vote(payload: HubVoteRequest) -> dict[str, Any]:
     settings = db.get_settings()
