@@ -6,7 +6,6 @@ import re
 from typing import Any
 
 import requests
-from bs4 import BeautifulSoup
 
 from backend import database as db
 
@@ -304,102 +303,6 @@ def _fetch_via_lyricsgenius(artist: str, title: str, token: str, proxy: str = ""
     }
 
 
-def _scrape_genius_page(url: str, session: requests.Session) -> str:
-    resp = session.get(url, timeout=15)
-    resp.raise_for_status()
-    soup = BeautifulSoup(resp.text, "html.parser")
-
-    containers = soup.select('div[data-lyrics-container="true"]')
-    if not containers:
-        legacy = soup.find("div", class_="lyrics")
-        if legacy:
-            return _clean_lyrics_text(legacy.get_text("\n"))
-        return ""
-
-    blocks: list[str] = []
-    for box in containers:
-        for excluded in box.select('[data-exclude-from-selection="true"]'):
-            excluded.decompose()
-        for br in box.find_all("br"):
-            br.replace_with("\n")
-        blocks.append(box.get_text())
-
-    return _clean_lyrics_text("\n".join(blocks))
-
-
-def _fetch_via_public_scrape(artist: str, title: str, proxy: str = "") -> dict[str, Any] | None:
-    session = requests.Session()
-    session.headers.update(
-        {
-            "User-Agent": USER_AGENT,
-            "Accept": "application/json, text/html;q=0.9,*/*;q=0.8",
-            "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
-        }
-    )
-    proxies = _make_proxies(proxy)
-    if proxies:
-        session.proxies.update(proxies)
-
-    query = f"{artist} {title}".strip()
-    if not query:
-        return None
-
-    try:
-        search_resp = session.get(
-            "https://genius.com/api/search/multi",
-            params={"per_page": 5, "q": query},
-            timeout=15,
-        )
-        search_resp.raise_for_status()
-        payload = search_resp.json()
-    except requests.RequestException as exc:
-        raise LyricsNetworkError(f"Не удалось подключиться к Genius: {exc}") from exc
-
-    sections = payload.get("response", {}).get("sections", [])
-    hit_song: dict[str, Any] | None = None
-    fallback_song: dict[str, Any] | None = None
-    for sec in sections:
-        if sec.get("type") in ("song", "top_hit"):
-            for hit in sec.get("hits", []):
-                res = hit.get("result") or {}
-                if hit.get("type") == "song" and res.get("url"):
-                    res_artist = str((res.get("primary_artist") or {}).get("name") or "")
-                    res_title = str(res.get("title") or "")
-                    res_url = str(res.get("url") or "")
-                    if _is_genius_translation(res_artist, res_title, res_url):
-                        if fallback_song is None:
-                            fallback_song = res
-                        continue
-                    hit_song = res
-                    break
-        if hit_song:
-            break
-    if hit_song is None:
-        hit_song = fallback_song
-
-    if not hit_song:
-        return None
-
-    song_url = str(hit_song["url"])
-    try:
-        lyrics = _scrape_genius_page(song_url, session)
-    except requests.RequestException as exc:
-        raise LyricsNetworkError(f"Ошибка загрузки страницы Genius: {exc}") from exc
-
-    if not lyrics:
-        return None
-
-    return {
-        "artist": str(hit_song.get("primary_artist", {}).get("name") or artist),
-        "title": str(hit_song.get("title") or title),
-        "lyrics": lyrics,
-        "synced": False,
-        "lines": [],
-        "genius_url": song_url,
-        "source": "genius_public",
-    }
-
-
 def _fetch_from_community_hub(track_id: str, hub_url: str, proxy: str = "") -> dict[str, Any] | None:
     """Мгновенно проверяет готовое ИИ-караоке сообщества в Pulse Lyrics Hub."""
     base = (hub_url or "").strip().rstrip("/")
@@ -561,10 +464,7 @@ def _get_lyrics_sync(
                 result = None
 
     if result is None:
-        result = _fetch_via_public_scrape(clean_artist, clean_title, proxy=proxy)
-
-    if result is None:
-        raise LyricsNotFoundError("Текст песни не найден.")
+        raise LyricsNotFoundError("Текст песни не найден (LRCLIB / Genius API).")
 
     db.save_cached_lyrics(
         cache_key=cache_key,
