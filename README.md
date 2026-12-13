@@ -23,7 +23,20 @@ A minimalist, monochrome, ad-free music player for **Windows** and **Android** p
 
 ## Screenshots
 
-> _Add screenshots of the Windows desktop UI, Fullscreen Zen Karaoke, and Android offline app here._
+### Playlists & Synchronized AI Karaoke
+![Playlists and Synchronized Karaoke](docs/screenshots/karaoke.png)
+
+### Fullscreen Zen / Karaoke Mode
+![Fullscreen Zen Mode](docs/screenshots/zen.png)
+
+### My Wave (Personal Endless Stream)
+![My Wave](docs/screenshots/wave.png)
+
+### AI DJ & 5-Band Web Audio Equalizer (Slowed + Reverb / Vocal Remover)
+![AI DJ and Equalizer](docs/screenshots/aidj-eq.png)
+
+### Android Offline App
+<img src="docs/screenshots/mobile.png" alt="Android Offline App" width="280" />
 
 ---
 

@@ -326,8 +326,13 @@
       }
       const orig = el.dataset.i18nOrig;
       if (orig && RU_TO_EN[orig]) {
+        // Если приложение динамически подставило новое значение (например, название трека), не затираем его!
+        if (cur !== orig && cur !== RU_TO_EN[orig]) {
+          delete el.dataset.i18nOrig;
+          return;
+        }
         const nextTxt = lang === "en" ? RU_TO_EN[orig] : orig;
-        if (el.textContent.trim() !== nextTxt) {
+        if (cur !== nextTxt) {
           el.textContent = nextTxt;
         }
       }
