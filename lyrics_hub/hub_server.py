@@ -1,27 +1,87 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import math
 import os
+import re
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DB_PATH = Path(os.environ.get("HUB_DB_PATH", str(Path(__file__).resolve().parent / "hub_lyrics.db")))
+MAX_BODY_BYTES = 200 * 1024  # 200 KB
+MAX_LINES_JSON_BYTES = 100 * 1024  # 100 KB
+_TAG_RE = re.compile(r"<[^>]*>")
+_CTRL_RE = re.compile(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]")
+_TRACK_ID_RE = re.compile(r"^[A-Za-z0-9:_\-./]{3,120}$")
 
-app = FastAPI(title="Pulse Community Lyrics Hub", version="1.0.0")
+
+def _sanitize_text(val: str, max_len: int) -> str:
+    cleaned = _CTRL_RE.sub("", _TAG_RE.sub("", str(val or ""))).strip()
+    return cleaned[:max_len]
+
+
+def _client_hash(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown")
+    salt = os.environ.get("PULSE_HUB_RATE_SALT", "pulse-hub-v1")
+    return hashlib.sha256(f"{salt}:{ip}".encode("utf-8")).hexdigest()[:32]
+
+
+def _require_admin(secret_header: str | None) -> None:
+    expected = os.environ.get("PULSE_HUB_ADMIN_SECRET", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="Admin endpoints disabled.")
+    if not secret_header or not hmac.compare_digest(secret_header, expected):
+        raise HTTPException(status_code=403, detail="Forbidden.")
+
+
+app = FastAPI(title="Pulse Community Lyrics Hub", version="1.1.0", docs_url=None, redoc_url=None)
+
+_allowed_origins_env = os.environ.get("PULSE_HUB_ALLOWED_ORIGINS", "").strip()
+_allowed_origins = (
+    [o.strip() for o in _allowed_origins_env.split(",") if o.strip()]
+    if _allowed_origins_env
+    else [
+        "http://127.0.0.1:8765",
+        "http://localhost:8765",
+        "capacitor://localhost",
+        "https://localhost",
+    ]
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_allowed_origins,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Admin-Secret"],
 )
+
+
+@app.middleware("http")
+async def security_and_size_middleware(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > MAX_BODY_BYTES:
+        return JSONResponse({"detail": "Payload too large."}, status_code=413)
+    try:
+        response = await call_next(request)
+    except Exception:
+        return JSONResponse({"detail": "Internal server error."}, status_code=500)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Content-Security-Policy", "default-src 'none'")
+    return response
 
 
 @contextmanager
@@ -52,7 +112,7 @@ def init_hub_db() -> None:
                 lyrics_type TEXT NOT NULL DEFAULT 'ai_synced',
                 source TEXT NOT NULL DEFAULT 'community_ai',
                 lines_json TEXT NOT NULL,
-                votes_up INTEGER NOT NULL DEFAULT 0,
+                votes_up INTEGER NOT NULL DEFAULT 1,
                 votes_down INTEGER NOT NULL DEFAULT 0,
                 offset_sum REAL NOT NULL DEFAULT 0.0,
                 offset_count INTEGER NOT NULL DEFAULT 0,
@@ -60,6 +120,62 @@ def init_hub_db() -> None:
             );
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS lyrics_votes (
+                track_id TEXT NOT NULL,
+                client_hash TEXT NOT NULL,
+                vote INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (track_id, client_hash)
+            );
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS lyrics_revisions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                track_id TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                title TEXT NOT NULL,
+                duration INTEGER NOT NULL DEFAULT 0,
+                lyrics_type TEXT NOT NULL DEFAULT 'ai_synced',
+                source TEXT NOT NULL DEFAULT 'community_ai',
+                lines_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS rate_limits (
+                bucket_key TEXT PRIMARY KEY,
+                count INTEGER NOT NULL DEFAULT 0,
+                window_start INTEGER NOT NULL
+            );
+            """
+        )
+
+
+def _check_rate_limit(conn: sqlite3.Connection, bucket_key: str, max_requests: int, window_sec: int) -> None:
+    now = int(time.time())
+    row = conn.execute(
+        "SELECT count, window_start FROM rate_limits WHERE bucket_key = ?;",
+        (bucket_key,),
+    ).fetchone()
+    if not row or now - int(row["window_start"]) >= window_sec:
+        conn.execute(
+            """
+            INSERT INTO rate_limits (bucket_key, count, window_start)
+            VALUES (?, 1, ?)
+            ON CONFLICT(bucket_key) DO UPDATE SET count = 1, window_start = excluded.window_start;
+            """,
+            (bucket_key, now),
+        )
+        return
+    if int(row["count"]) >= max_requests:
+        raise HTTPException(status_code=429, detail="Rate limit exceeded.")
+    conn.execute("UPDATE rate_limits SET count = count + 1 WHERE bucket_key = ?;", (bucket_key,))
 
 
 @app.on_event("startup")
@@ -68,12 +184,21 @@ def on_startup() -> None:
 
 
 class LyricLine(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     time: float = Field(..., ge=0.0, le=7200.0)
     text: str = Field(..., min_length=1, max_length=300)
     singer: str | None = Field(default=None, max_length=120)
 
+    @field_validator("time")
+    @classmethod
+    def finite_time(cls, v: float) -> float:
+        if not math.isfinite(v):
+            raise ValueError("time must be finite")
+        return v
+
 
 class SubmitLyricsRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     track_id: str = Field(..., min_length=3, max_length=120)
     artist: str = Field(default="", max_length=200)
     title: str = Field(..., min_length=1, max_length=250)
@@ -84,6 +209,7 @@ class SubmitLyricsRequest(BaseModel):
 
 
 class VoteRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     vote: int = Field(..., ge=-1, le=1)
     offset_sec: float = Field(default=0.0, ge=-10.0, le=10.0)
 
@@ -96,8 +222,14 @@ async def hub_health() -> dict[str, Any]:
 
 
 @app.get("/api/hub/lyrics/{track_id:path}")
-async def hub_get_lyrics(track_id: str) -> dict[str, Any]:
+async def hub_get_lyrics(track_id: str, request: Request) -> dict[str, Any]:
+    tid = track_id.strip()
+    if not _TRACK_ID_RE.match(tid):
+        raise HTTPException(status_code=400, detail="Invalid track_id.")
+
+    ch = _client_hash(request)
     with get_conn() as conn:
+        _check_rate_limit(conn, f"get:{ch}", 120, 60)
         row = conn.execute(
             """
             SELECT track_id, artist, title, duration, lyrics_type, source, lines_json,
@@ -105,15 +237,14 @@ async def hub_get_lyrics(track_id: str) -> dict[str, Any]:
             FROM community_lyrics
             WHERE track_id = ?;
             """,
-            (track_id.strip(),),
+            (tid,),
         ).fetchone()
 
     if not row:
-        raise HTTPException(status_code=404, detail="Караоке для этого трека ещё нет в Pulse Hub.")
+        raise HTTPException(status_code=404, detail="Lyrics not found in Pulse Hub.")
 
-    # Скрываем сильно заминусованные записи (если дизлайков >= 3 и больше лайков)
     if row["votes_down"] >= 3 and row["votes_down"] > row["votes_up"]:
-        raise HTTPException(status_code=404, detail="Запись скрыта по оценкам сообщества.")
+        raise HTTPException(status_code=404, detail="Entry hidden by community votes.")
 
     lines = json.loads(row["lines_json"] or "[]")
     avg_offset = round(row["offset_sum"] / row["offset_count"], 2) if row["offset_count"] > 0 else 0.0
@@ -139,27 +270,61 @@ async def hub_get_lyrics(track_id: str) -> dict[str, Any]:
 
 
 @app.post("/api/hub/lyrics")
-async def hub_submit_lyrics(payload: SubmitLyricsRequest) -> dict[str, Any]:
+async def hub_submit_lyrics(payload: SubmitLyricsRequest, request: Request) -> dict[str, Any]:
+    tid = _sanitize_text(payload.track_id, 120)
+    title = _sanitize_text(payload.title, 250)
+    artist = _sanitize_text(payload.artist, 200)
+    source = _sanitize_text(payload.source, 80) or "community_ai"
+    if not _TRACK_ID_RE.match(tid) or not title:
+        raise HTTPException(status_code=400, detail="Invalid track_id or title.")
+
     lines_clean: list[dict[str, Any]] = []
     for ln in payload.lines:
-        item: dict[str, Any] = {"time": round(float(ln.time), 2), "text": ln.text.strip()}
-        if ln.singer and ln.singer.strip():
-            item["singer"] = ln.singer.strip()
+        txt = _sanitize_text(ln.text, 300)
+        if not txt:
+            continue
+        item: dict[str, Any] = {"time": round(float(ln.time), 2), "text": txt}
+        if ln.singer:
+            s = _sanitize_text(ln.singer, 120)
+            if s:
+                item["singer"] = s
         lines_clean.append(item)
 
-    lines_json = json.dumps(lines_clean, ensure_ascii=False)
-    if len(lines_json.encode("utf-8")) > 100_000:
-        raise HTTPException(status_code=413, detail="Слишком большой объём текста.")
+    if len(lines_clean) < 3:
+        raise HTTPException(status_code=400, detail="Too few valid lyric lines.")
 
+    lines_json = json.dumps(lines_clean, ensure_ascii=False)
+    if len(lines_json.encode("utf-8")) > MAX_LINES_JSON_BYTES:
+        raise HTTPException(status_code=413, detail="Lyrics payload too large.")
+
+    ch = _client_hash(request)
     now = datetime.now(timezone.utc).isoformat()
     with get_conn() as conn:
+        _check_rate_limit(conn, f"submit:{ch}", 15, 3600)
         existing = conn.execute(
-            "SELECT votes_up, votes_down FROM community_lyrics WHERE track_id = ?;",
-            (payload.track_id.strip(),),
+            "SELECT artist, title, duration, lyrics_type, source, lines_json, votes_up, votes_down FROM community_lyrics WHERE track_id = ?;",
+            (tid,),
         ).fetchone()
-        # Защищаем уже проверенные сообществом эталонные таймкоды (votes_up >= 3) от случайной перезаписи
         if existing and existing["votes_up"] >= 3 and existing["votes_up"] > existing["votes_down"]:
-            return {"ok": True, "status": "kept_verified", "track_id": payload.track_id}
+            return {"ok": True, "status": "kept_verified", "track_id": tid}
+
+        if existing:
+            conn.execute(
+                """
+                INSERT INTO lyrics_revisions (track_id, artist, title, duration, lyrics_type, source, lines_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    tid,
+                    existing["artist"],
+                    existing["title"],
+                    existing["duration"],
+                    existing["lyrics_type"],
+                    existing["source"],
+                    existing["lines_json"],
+                    now,
+                ),
+            )
 
         conn.execute(
             """
@@ -179,32 +344,46 @@ async def hub_submit_lyrics(payload: SubmitLyricsRequest) -> dict[str, Any]:
                 offset_count = 0,
                 updated_at = excluded.updated_at;
             """,
-            (
-                payload.track_id.strip(),
-                payload.artist.strip(),
-                payload.title.strip(),
-                payload.duration,
-                payload.lyrics_type,
-                payload.source.strip(),
-                lines_json,
-                now,
-            ),
+            (tid, artist, title, payload.duration, payload.lyrics_type, source, lines_json, now),
         )
-    return {"ok": True, "status": "saved", "track_id": payload.track_id, "lines_count": len(lines_clean)}
+    return {"ok": True, "status": "saved", "track_id": tid, "lines_count": len(lines_clean)}
 
 
 @app.post("/api/hub/lyrics/{track_id:path}/vote")
-async def hub_vote_lyrics(track_id: str, payload: VoteRequest) -> dict[str, Any]:
+async def hub_vote_lyrics(track_id: str, payload: VoteRequest, request: Request) -> dict[str, Any]:
+    tid = track_id.strip()
+    if not _TRACK_ID_RE.match(tid):
+        raise HTTPException(status_code=400, detail="Invalid track_id.")
     if payload.vote == 0:
-        raise HTTPException(status_code=400, detail="Укажите vote: 1 или -1.")
+        raise HTTPException(status_code=400, detail="Specify vote: 1 or -1.")
+
+    ch = _client_hash(request)
+    now = datetime.now(timezone.utc).isoformat()
     with get_conn() as conn:
+        _check_rate_limit(conn, f"vote:{ch}", 30, 3600)
         row = conn.execute(
             "SELECT votes_up, votes_down, offset_sum, offset_count FROM community_lyrics WHERE track_id = ?;",
-            (track_id.strip(),),
+            (tid,),
         ).fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Запись не найдена в Hub.")
+            raise HTTPException(status_code=404, detail="Track not found in Hub.")
 
+        prev = conn.execute(
+            "SELECT vote FROM lyrics_votes WHERE track_id = ? AND client_hash = ?;",
+            (tid, ch),
+        ).fetchone()
+        if prev:
+            return {
+                "ok": True,
+                "already_voted": True,
+                "votes_up": int(row["votes_up"]),
+                "votes_down": int(row["votes_down"]),
+            }
+
+        conn.execute(
+            "INSERT INTO lyrics_votes (track_id, client_hash, vote, created_at) VALUES (?, ?, ?, ?);",
+            (tid, ch, payload.vote, now),
+        )
         up = int(row["votes_up"]) + (1 if payload.vote > 0 else 0)
         down = int(row["votes_down"]) + (1 if payload.vote < 0 else 0)
         off_sum = float(row["offset_sum"])
@@ -219,9 +398,71 @@ async def hub_vote_lyrics(track_id: str, payload: VoteRequest) -> dict[str, Any]
             SET votes_up = ?, votes_down = ?, offset_sum = ?, offset_count = ?
             WHERE track_id = ?;
             """,
-            (up, down, off_sum, off_cnt, track_id.strip()),
+            (up, down, off_sum, off_cnt, tid),
         )
     return {"ok": True, "votes_up": up, "votes_down": down}
+
+
+@app.delete("/api/hub/admin/lyrics/{track_id:path}")
+async def hub_admin_delete(
+    track_id: str,
+    x_admin_secret: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_admin(x_admin_secret)
+    tid = track_id.strip()
+    if not _TRACK_ID_RE.match(tid):
+        raise HTTPException(status_code=400, detail="Invalid track_id.")
+    with get_conn() as conn:
+        conn.execute("DELETE FROM community_lyrics WHERE track_id = ?;", (tid,))
+        conn.execute("DELETE FROM lyrics_votes WHERE track_id = ?;", (tid,))
+    return {"ok": True, "deleted": tid}
+
+
+@app.post("/api/hub/admin/lyrics/{track_id:path}/rollback")
+async def hub_admin_rollback(
+    track_id: str,
+    x_admin_secret: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_admin(x_admin_secret)
+    tid = track_id.strip()
+    if not _TRACK_ID_RE.match(tid):
+        raise HTTPException(status_code=400, detail="Invalid track_id.")
+    now = datetime.now(timezone.utc).isoformat()
+    with get_conn() as conn:
+        rev = conn.execute(
+            """
+            SELECT id, artist, title, duration, lyrics_type, source, lines_json
+            FROM lyrics_revisions
+            WHERE track_id = ?
+            ORDER BY id DESC
+            LIMIT 1;
+            """,
+            (tid,),
+        ).fetchone()
+        if not rev:
+            raise HTTPException(status_code=404, detail="No previous revision found.")
+        conn.execute(
+            """
+            INSERT INTO community_lyrics
+                (track_id, artist, title, duration, lyrics_type, source, lines_json, votes_up, votes_down, offset_sum, offset_count, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0.0, 0, ?)
+            ON CONFLICT(track_id) DO UPDATE SET
+                artist = excluded.artist,
+                title = excluded.title,
+                duration = excluded.duration,
+                lyrics_type = excluded.lyrics_type,
+                source = excluded.source,
+                lines_json = excluded.lines_json,
+                votes_up = 1,
+                votes_down = 0,
+                offset_sum = 0.0,
+                offset_count = 0,
+                updated_at = excluded.updated_at;
+            """,
+            (tid, rev["artist"], rev["title"], rev["duration"], rev["lyrics_type"], rev["source"], rev["lines_json"], now),
+        )
+        conn.execute("DELETE FROM lyrics_revisions WHERE id = ?;", (rev["id"],))
+    return {"ok": True, "rolled_back": tid, "revision_id": int(rev["id"])}
 
 
 if __name__ == "__main__":
