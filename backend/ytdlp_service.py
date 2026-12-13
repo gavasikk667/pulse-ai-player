@@ -180,6 +180,25 @@ _NON_MUSIC_KEYWORDS = (
     "шумные соседи",
     "трейлер",
     "trailer",
+    "тизер",
+    "teaser",
+    "подписчики",
+    "атакуют",
+    "пранк",
+    "челлендж",
+    "влог",
+    "vlog",
+    "румтур",
+    "room tour",
+    "распаковка",
+    "прикол",
+    "выпуск",
+    "разоблачение",
+    "конфликт",
+    "скандал",
+    "behind the scenes",
+    "making of",
+    "#shorts",
     "gameplay",
     "прохождение",
     "cs go",
@@ -290,14 +309,37 @@ def _search_sync(query: str, source: str, limit: int, proxy: str) -> list[dict[s
         raise TrackUnavailableError(f"Ошибка поиска ({source}): {exc}") from exc
 
     entries = info.get("entries") if isinstance(info, dict) else []
-    results: list[dict[str, Any]] = []
+    candidates: list[dict[str, Any]] = []
     for entry in entries or []:
         normalized = _normalize_entry(entry, source, raw_query=query)
         if normalized:
-            results.append(normalized)
-            if len(results) >= limit:
-                break
-    return results
+            candidates.append(normalized)
+
+    q_low = query.lower()
+    wants_live = any(k in q_low for k in ("live", "лайв", "концерт", "concert", "acoustic"))
+
+    def _music_rank_score(tr: dict[str, Any]) -> int:
+        title_raw = str(tr.get("title") or "")
+        title_l = title_raw.lower()
+        artist_l = str(tr.get("artist") or "").lower()
+        score = 0
+        if artist_l.endswith("- topic") or "vevo" in artist_l:
+            score += 6
+        if any(k in title_l for k in ("official audio", "lyric video", "lyrics", "official video", "visualizer", "audio")):
+            score += 4
+        if " - " in title_raw or " — " in title_raw or " – " in title_raw:
+            score += 2
+        else:
+            letters = [c for c in title_raw if c.isalpha()]
+            if len(letters) >= 12 and all(c.isupper() for c in letters):
+                score -= 4
+        if not wants_live and any(k in title_l for k in ("live in", "live at", "концерт", "выступление", "лайф 20")):
+            score -= 3
+        return score
+
+    if source == "youtube" and len(candidates) > 1:
+        candidates.sort(key=_music_rank_score, reverse=True)
+    return candidates[:limit]
 
 
 def _relevance_score(track: dict[str, Any], query: str) -> int:
