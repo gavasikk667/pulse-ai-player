@@ -25,7 +25,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "discord_rpc": "1",
     "discord_client_id": "",
     "community_hub_url": "",
-    "community_share": "1",
+    "community_share": "0",
     "ai_provider": "ollama",
     "api_base_url": "https://api.groq.com/openai/v1",
     "api_key": "",

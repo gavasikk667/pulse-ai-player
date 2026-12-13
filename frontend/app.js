@@ -64,7 +64,15 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeImageUrl(url) {
+    const s = String(url || "").trim();
+    if (!s) return "";
+    if (/^(https?:\/\/|\/|blob:)/i.test(s)) return s;
+    return "";
   }
 
   function setSliderFill(inputEl, fillEl) {
@@ -158,8 +166,8 @@
     row.innerHTML = `
       <div class="track-thumb play-trigger">
         ${
-          track.thumbnail
-            ? `<img src="${escapeHtml(track.thumbnail)}" loading="lazy" />`
+          safeImageUrl(track.thumbnail)
+            ? `<img src="${escapeHtml(safeImageUrl(track.thumbnail))}" loading="lazy" />`
             : `<svg class="icon" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`
         }
         <div class="track-thumb-overlay">
@@ -1472,7 +1480,7 @@
     if (rpcChk) rpcChk.checked = (state.settings.discord_rpc ?? "1") === "1";
     if (rpcId) rpcId.value = state.settings.discord_client_id || "";
     if (hubUrl) hubUrl.value = state.settings.community_hub_url || "";
-    if (hubShare) hubShare.checked = (state.settings.community_share ?? "1") === "1";
+    if (hubShare) hubShare.checked = (state.settings.community_share ?? "0") === "1";
 
     const provider = state.settings.ai_provider || "ollama";
     document.querySelectorAll("#ai-provider-seg .seg-btn").forEach((b) => {

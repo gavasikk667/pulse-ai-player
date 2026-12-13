@@ -498,7 +498,7 @@ def align_audio_file_sync(
     # Если включён общий Pulse Community Lyrics Hub — делимся готовыми таймкодами (JSON ~3 КБ)
     settings = db.get_settings()
     hub_url = settings.get("community_hub_url", "").strip()
-    if hub_url and settings.get("community_share", "1") == "1":
+    if hub_url and settings.get("community_share", "0") == "1":
         upload_to_community_hub_background(
             hub_url=hub_url,
             track_id=track_id,

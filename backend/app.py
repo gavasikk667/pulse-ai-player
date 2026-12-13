@@ -75,14 +75,45 @@ FRONTEND_DIR = BUNDLE_DIR / "frontend"
 STREAM_CHUNK_LIMIT = 1024 * 1024
 _RANGE_RE = re.compile(r"bytes=(\d+)-(\d*)")
 
-app = FastAPI(title="Pulse AI Player", version="1.1.0")
+app = FastAPI(title="Pulse AI Player", version="1.1.0", docs_url=None, redoc_url=None)
+
+# Разрешаем CORS только для локального ПК, приватной Wi-Fi сети (Android sync) и Capacitor WebView
+_ALLOWED_ORIGIN_REGEX = (
+    r"^(https?://(localhost|127\.0\.0\.1|"
+    r"192\.168\.\d{1,3}\.\d{1,3}|"
+    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+    r"172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?|"
+    r"capacitor://localhost|ionic://localhost)$"
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origin_regex=_ALLOWED_ORIGIN_REGEX,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Range", "Authorization"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
+
+
+_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
+
+
+def _safe_resolve_under(base_dir: Path, filename: str) -> Path:
+    if not filename or ".." in filename or "/" in filename or "\\" in filename or not _SAFE_FILENAME_RE.match(filename):
+        raise HTTPException(status_code=400, detail="Недопустимое имя файла.")
+    base_resolved = base_dir.resolve()
+    target = (base_resolved / filename).resolve()
+    if not target.is_relative_to(base_resolved):
+        raise HTTPException(status_code=400, detail="Недопустимый путь к файлу.")
+    return target
 
 
 @app.on_event("startup")
@@ -658,7 +689,7 @@ async def api_sync_qr() -> Response:
 
 @app.get("/api/sync/apk")
 async def api_download_apk() -> FileResponse:
-    apk_path = Path(r"C:\pulse-ai-player\dist\Pulse.apk")
+    apk_path = BUNDLE_DIR / "dist" / "Pulse.apk"
     if not apk_path.exists():
         raise HTTPException(status_code=404, detail="Файл Pulse.apk не найден.")
     return FileResponse(
@@ -670,16 +701,15 @@ async def api_download_apk() -> FileResponse:
 
 @app.get("/api/sync/file/{file_type}/{filename}")
 async def api_sync_file(file_type: str, filename: str) -> FileResponse:
-    safe_name = Path(filename).name
     if file_type == "audio":
-        path = OFFLINE_AUDIO_DIR / safe_name
+        path = _safe_resolve_under(OFFLINE_AUDIO_DIR, filename)
         if not path.exists():
-            path = OFFLINE_CACHE_DIR / safe_name
+            path = _safe_resolve_under(OFFLINE_CACHE_DIR, filename)
         if not path.exists():
             raise HTTPException(status_code=404, detail="Аудиофайл не найден.")
         return FileResponse(path, media_type="audio/mpeg", headers={"Accept-Ranges": "bytes"})
     if file_type == "covers":
-        path = OFFLINE_COVERS_DIR / safe_name
+        path = _safe_resolve_under(OFFLINE_COVERS_DIR, filename)
         if not path.exists():
             raise HTTPException(status_code=404, detail="Обложка не найдена.")
         return FileResponse(path, media_type="image/jpeg")
@@ -710,8 +740,7 @@ async def api_sync_playlist_bundle(playlist_id: int) -> dict[str, Any]:
 
 @app.get("/api/offline/audio/{filename}")
 async def api_offline_audio(filename: str) -> FileResponse:
-    safe_name = Path(filename).name
-    path = OFFLINE_CACHE_DIR / safe_name
+    path = _safe_resolve_under(OFFLINE_CACHE_DIR, filename)
     if not path.exists():
         raise HTTPException(status_code=404, detail="Офлайн-аудиофайл не найден.")
     return FileResponse(path, media_type="audio/mpeg", headers={"Accept-Ranges": "bytes"})
