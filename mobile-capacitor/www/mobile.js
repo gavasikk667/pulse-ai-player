@@ -864,14 +864,19 @@
 
     // --- Облачный ИИ (API) на Android: перевод караоке + Groq Whisper караоке + Pulse Hub ---
     const API_CFG_KEY = "pulse_mobile_api_cfg";
+    const DEFAULT_HUB_URL = "https://pulse-lyrics-hub.lyrics-hub-cloudflare.workers.dev";
     function loadMobileApiCfg() {
       const def = {
         apiUrl: "https://api.groq.com/openai/v1",
         apiKey: "",
         apiModel: "llama-3.3-70b-versatile",
-        hubUrl: "https://pulse-lyrics-hub.lyrics-hub-cloudflare.workers.dev",
+        hubUrl: DEFAULT_HUB_URL,
       };
-      return { ...def, ...readJsonLS(API_CFG_KEY, {}) };
+      const merged = { ...def, ...readJsonLS(API_CFG_KEY, {}) };
+      if (!merged.hubUrl || !String(merged.hubUrl).trim()) {
+        merged.hubUrl = DEFAULT_HUB_URL;
+      }
+      return merged;
     }
     function syncMobileApiInputs() {
       const cfg = loadMobileApiCfg();
@@ -1228,33 +1233,31 @@
     }
   });
 
-  // Каталог готового ИИ-караоке сообщества (Community Hub)
-  document.getElementById("m-btn-hub-catalog")?.addEventListener("click", async () => {
+  // Каталог готового ИИ-караоке сообщества (Community Hub) с поиском по названию и автору
+  async function loadMobileHubCatalog(query = "") {
     const box = document.getElementById("m-hub-list");
+    const searchRow = document.getElementById("m-hub-search-row");
     const btn = document.getElementById("m-btn-hub-catalog");
     if (!box) return;
-    if (!box.classList.contains("hidden") && box.childElementCount > 0) {
-      box.classList.add("hidden");
-      if (btn) btn.textContent = "Показать";
-      return;
-    }
-    const cfg = getApiCfg();
+    const cfg = loadMobileApiCfg();
     const hub = (cfg.hubUrl || "").trim().replace(/\/+$/, "");
     if (!hub) {
       toast("Укажите URL Community Hub во вкладке «Синк»");
       return;
     }
     if (btn) btn.disabled = true;
+    if (searchRow) searchRow.classList.remove("hidden");
     box.classList.remove("hidden");
     box.innerHTML = `<div class="sub">Загрузка каталога Hub...</div>`;
     try {
-      const resp = await fetch(`${hub}/api/hub/list?limit=50`);
+      const url = `${hub}/api/hub/list?limit=50` + (query ? `&q=${encodeURIComponent(query)}` : "");
+      const resp = await fetch(url);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       const tracks = data.tracks || [];
       box.innerHTML = "";
       if (!tracks.length) {
-        box.innerHTML = `<div class="sub">В базе ИИ-караоке пока нет треков.</div>`;
+        box.innerHTML = `<div class="sub">${query ? "Ничего не найдено по запросу." : "В базе ИИ-караоке пока нет треков."}</div>`;
       } else {
         tracks.forEach((tr) => {
           const row = document.createElement("div");
@@ -1307,6 +1310,32 @@
       box.innerHTML = `<div class="sub">Нет связи с Hub (${escapeHtml(err.message)})</div>`;
     } finally {
       if (btn) btn.disabled = false;
+    }
+  }
+
+  document.getElementById("m-btn-hub-catalog")?.addEventListener("click", () => {
+    const box = document.getElementById("m-hub-list");
+    const searchRow = document.getElementById("m-hub-search-row");
+    const btn = document.getElementById("m-btn-hub-catalog");
+    if (box && !box.classList.contains("hidden") && box.childElementCount > 0) {
+      box.classList.add("hidden");
+      if (searchRow) searchRow.classList.add("hidden");
+      if (btn) btn.textContent = "Показать";
+      return;
+    }
+    const q = (document.getElementById("m-hub-search")?.value || "").trim();
+    loadMobileHubCatalog(q);
+  });
+
+  document.getElementById("m-btn-hub-search")?.addEventListener("click", () => {
+    const q = (document.getElementById("m-hub-search")?.value || "").trim();
+    loadMobileHubCatalog(q);
+  });
+
+  document.getElementById("m-hub-search")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      loadMobileHubCatalog((e.target.value || "").trim());
     }
   });
 
