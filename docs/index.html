@@ -3,10 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none';" />
   <title>Pulse — Музыкальный плеер без рекламы</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg: #0b0b0b;
@@ -194,7 +192,7 @@
       <div class="nav-links">
         <a href="#features">Возможности</a>
         <a href="#install">Установка</a>
-        <a href="https://github.com/gavasikk667/pulse-ai-player" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/gavasikk667/pulse-ai-player" target="_blank" rel="noopener noreferrer">GitHub</a>
       </div>
     </div>
   </header>
@@ -208,11 +206,11 @@
         локальное ИИ-караоке на GPU для редких ремиксов, общая база таймкодов сообщества и синхронизация на Android по Wi-Fi.
       </p>
       <div class="cta-row">
-        <a class="btn primary" href="https://github.com/gavasikk667/pulse-ai-player/releases/latest/download/Pulse.apk">
+        <a class="btn primary" href="https://github.com/gavasikk667/pulse-ai-player/releases/latest/download/Pulse.apk" rel="noopener noreferrer">
           <svg class="icon" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
           <span>Скачать для Android (APK)</span>
         </a>
-        <a class="btn" href="https://github.com/gavasikk667/pulse-ai-player/releases/latest">
+        <a class="btn" href="https://github.com/gavasikk667/pulse-ai-player/releases/latest" rel="noopener noreferrer">
           <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
           <span>Скачать для Windows</span>
         </a>
@@ -293,9 +291,18 @@
       </div>
     </section>
 
+    <section id="verify">
+      <h2>Проверка целостности файлов (SHA-256)</h2>
+      <div class="card">
+        <p>Все бинарные релизы (.exe, .apk) публикуются исключительно в GitHub Releases вместе с файлом <code>SHA256SUMS.txt</code>. Перед установкой сравните контрольную сумму:</p>
+        <p><code>PowerShell (Windows): Get-FileHash .\Pulse.apk -Algorithm SHA256</code></p>
+        <p><code>Linux / macOS: sha256sum Pulse.apk</code></p>
+      </div>
+    </section>
+
     <footer>
-      <span>Pulse — строгий монохромный музыкальный плеер без рекламы.</span>
-      <a href="https://github.com/gavasikk667/pulse-ai-player" target="_blank" rel="noopener">Исходный код на GitHub</a>
+      <span>Pulse — строгий монохромный музыкальный плеер без рекламы. Только для личного использования.</span>
+      <a href="https://github.com/gavasikk667/pulse-ai-player" target="_blank" rel="noopener noreferrer">Исходный код на GitHub</a>
     </footer>
   </main>
 </body>

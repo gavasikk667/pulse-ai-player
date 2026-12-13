@@ -1,0 +1,47 @@
+name: Security & Syntax CI
+
+on:
+  push:
+    branches: [main, security-hardening]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Python sources
+        run: |
+          python -m py_compile main.py backend/*.py lyrics_hub/hub_server.py
+      - name: Run pip-audit on Lyrics Hub requirements
+        run: |
+          pip install --no-cache-dir pip-audit
+          pip-audit -r lyrics_hub/requirements.txt
+
+  frontend-and-mobile-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check JS syntax
+        run: |
+          node --check frontend/app.js
+          node --check frontend/mobile.js
+          node --check frontend/audio_engine.js
+          node --check frontend/i18n.js
+          node --check frontend/service-worker.js
+          node --check lyrics_hub_cloudflare/worker.js
+      - name: Run npm audit (production deps)
+        working-directory: mobile-capacitor
+        run: |
+          npm ci --ignore-scripts
+          npm audit --omit=dev
