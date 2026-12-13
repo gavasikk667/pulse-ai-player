@@ -221,6 +221,55 @@ async def hub_health() -> dict[str, Any]:
     return {"status": "ok", "tracks_count": int(cnt)}
 
 
+@app.get("/api/hub/list")
+async def hub_list_lyrics(request: Request, q: str = "", limit: int = 50) -> dict[str, Any]:
+    ch = _client_hash(request)
+    clean_q = _sanitize_text(q, 100)
+    lim = max(1, min(100, int(limit or 50)))
+    with get_conn() as conn:
+        _check_rate_limit(conn, f"list:{ch}", 60, 60)
+        if clean_q:
+            like = f"%{clean_q}%"
+            rows = conn.execute(
+                """
+                SELECT track_id, artist, title, duration, lyrics_type, source, votes_up, votes_down, updated_at
+                FROM community_lyrics
+                WHERE NOT (votes_down >= 3 AND votes_down > votes_up)
+                  AND (artist LIKE ? OR title LIKE ?)
+                ORDER BY votes_up DESC, updated_at DESC
+                LIMIT ?;
+                """,
+                (like, like, lim),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT track_id, artist, title, duration, lyrics_type, source, votes_up, votes_down, updated_at
+                FROM community_lyrics
+                WHERE NOT (votes_down >= 3 AND votes_down > votes_up)
+                ORDER BY updated_at DESC
+                LIMIT ?;
+                """,
+                (lim,),
+            ).fetchall()
+    items = [
+        {
+            "track_id": r["track_id"],
+            "artist": r["artist"],
+            "title": r["title"],
+            "duration": int(r["duration"] or 0),
+            "lyrics_type": r["lyrics_type"],
+            "source": r["source"],
+            "votes_up": int(r["votes_up"] or 0),
+            "votes_down": int(r["votes_down"] or 0),
+            "verified": int(r["votes_up"] or 0) >= 3 and int(r["votes_up"] or 0) > int(r["votes_down"] or 0),
+            "updated_at": r["updated_at"],
+        }
+        for r in rows
+    ]
+    return {"tracks": items, "total": len(items)}
+
+
 @app.get("/api/hub/lyrics/{track_id:path}")
 async def hub_get_lyrics(track_id: str, request: Request) -> dict[str, Any]:
     tid = track_id.strip()

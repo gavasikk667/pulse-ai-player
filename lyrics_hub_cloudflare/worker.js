@@ -161,6 +161,57 @@ export default {
         return jsonResponse(request, env, { status: "ok", tracks_count: Number(row?.c || 0) });
       }
 
+      // 1b. Public catalog of tracks with ready community AI karaoke (rate limit 60/min)
+      if (request.method === "GET" && path === "/api/hub/list") {
+        const allowed = await checkRateLimit(env, `list:${clientHash}`, 60, 60);
+        if (!allowed) {
+          return jsonResponse(request, env, { detail: "Rate limit exceeded." }, 429);
+        }
+        const q = sanitizeText(url.searchParams.get("q") || "", 100);
+        const rawLimit = parseInt(url.searchParams.get("limit") || "50", 10) || 50;
+        const limit = Math.max(1, Math.min(100, rawLimit));
+
+        let rowsRes;
+        if (q) {
+          const like = `%${q}%`;
+          rowsRes = await env.DB.prepare(
+            `SELECT track_id, artist, title, duration, lyrics_type, source, votes_up, votes_down, updated_at
+             FROM community_lyrics
+             WHERE NOT (votes_down >= 3 AND votes_down > votes_up)
+               AND (artist LIKE ? OR title LIKE ?)
+             ORDER BY votes_up DESC, updated_at DESC
+             LIMIT ?;`
+          )
+            .bind(like, like, limit)
+            .all();
+        } else {
+          rowsRes = await env.DB.prepare(
+            `SELECT track_id, artist, title, duration, lyrics_type, source, votes_up, votes_down, updated_at
+             FROM community_lyrics
+             WHERE NOT (votes_down >= 3 AND votes_down > votes_up)
+             ORDER BY updated_at DESC
+             LIMIT ?;`
+          )
+            .bind(limit)
+            .all();
+        }
+        const items = (rowsRes?.results || []).map((r) => ({
+          track_id: r.track_id,
+          artist: r.artist,
+          title: r.title,
+          duration: Number(r.duration || 0),
+          lyrics_type: r.lyrics_type,
+          source: r.source,
+          votes_up: Number(r.votes_up || 0),
+          votes_down: Number(r.votes_down || 0),
+          verified: Number(r.votes_up || 0) >= 3 && Number(r.votes_up || 0) > Number(r.votes_down || 0),
+          updated_at: r.updated_at,
+        }));
+        return jsonResponse(request, env, { tracks: items, total: items.length }, 200, {
+          "Cache-Control": "public, max-age=30",
+        });
+      }
+
       // 2. Admin: DELETE /api/hub/admin/lyrics/{track_id}
       if (request.method === "DELETE" && path.startsWith("/api/hub/admin/lyrics/")) {
         const auth = checkAdminAuth(request, env);

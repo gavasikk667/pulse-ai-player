@@ -954,6 +954,53 @@ async def api_sync_feedback(payload: SyncFeedbackRequest) -> dict[str, Any]:
     return {"ok": True, "wave_refresh": replaced}
 
 
+@app.get("/api/hub/list")
+async def api_hub_list(q: str = Query(""), limit: int = Query(50, ge=1, le=100)) -> dict[str, Any]:
+    settings = db.get_settings()
+    hub_url = settings.get("community_hub_url", "").strip().rstrip("/")
+    if not hub_url:
+        return {"tracks": [], "total": 0}
+    proxy = settings.get("proxy", "").strip()
+    client_kwargs: dict[str, Any] = {"timeout": 8.0, "follow_redirects": True}
+    if proxy:
+        client_kwargs["proxy"] = proxy
+    try:
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            resp = await client.get(f"{hub_url}/api/hub/list", params={"q": q, "limit": limit})
+            if resp.status_code != 200:
+                return {"tracks": [], "total": 0}
+            data = resp.json()
+    except Exception:
+        return {"tracks": [], "total": 0}
+
+    out: list[dict[str, Any]] = []
+    for item in data.get("tracks") or []:
+        tid = str(item.get("track_id") or "")
+        source = "youtube"
+        webpage_url = ""
+        thumb = ""
+        if tid.startswith("youtube:"):
+            vid = tid.split(":", 1)[1]
+            webpage_url = f"https://www.youtube.com/watch?v={vid}"
+            thumb = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+        elif tid.startswith("soundcloud:"):
+            source = "soundcloud"
+        out.append(
+            {
+                "id": tid,
+                "source": source,
+                "title": str(item.get("title") or "Без названия"),
+                "artist": str(item.get("artist") or ""),
+                "duration": int(item.get("duration") or 0),
+                "thumbnail": thumb,
+                "webpage_url": webpage_url,
+                "votes_up": int(item.get("votes_up") or 0),
+                "verified": bool(item.get("verified")),
+            }
+        )
+    return {"tracks": out, "total": len(out)}
+
+
 @app.post("/api/lyrics/hub/vote")
 async def api_hub_vote(payload: HubVoteRequest) -> dict[str, Any]:
     settings = db.get_settings()

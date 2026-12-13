@@ -693,6 +693,38 @@
   }
 
   document.getElementById("btn-search").addEventListener("click", () => runSearch(false));
+  document.getElementById("btn-hub-catalog")?.addEventListener("click", async () => {
+    const q = document.getElementById("search-input").value.trim();
+    const loading = document.getElementById("search-loading");
+    const results = document.getElementById("search-results");
+    const moreWrap = document.getElementById("search-load-more-wrap");
+    if (moreWrap) moreWrap.classList.add("hidden");
+    loading.classList.remove("hidden");
+    results.innerHTML = "";
+    try {
+      const data = await apiFetch(`/api/hub/list?q=${encodeURIComponent(q)}&limit=50`);
+      const playable = (data.tracks || []).filter((t) => t.webpage_url);
+      if (!playable.length) {
+        results.innerHTML = `<div class="empty-state">В базе ИИ-караоке пока нет треков по этому запросу.</div>`;
+      } else {
+        results.appendChild(createTrackTableHeader());
+        playable.forEach((tr, idx) => {
+          results.appendChild(
+            createTrackRow(tr, {
+              onPlay: () => {
+                setQueueAndPlay(playable, idx);
+                if (!state.lyricsOpen) setLyricsOpen(true);
+              },
+            })
+          );
+        });
+      }
+    } catch (err) {
+      results.innerHTML = `<div class="empty-state">${escapeHtml(err.message)}</div>`;
+    } finally {
+      loading.classList.add("hidden");
+    }
+  });
   document.getElementById("btn-search-load-more").addEventListener("click", () => runSearch(true));
   document.getElementById("search-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter") runSearch(false);

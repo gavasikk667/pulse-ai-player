@@ -1228,6 +1228,88 @@
     }
   });
 
+  // Каталог готового ИИ-караоке сообщества (Community Hub)
+  document.getElementById("m-btn-hub-catalog")?.addEventListener("click", async () => {
+    const box = document.getElementById("m-hub-list");
+    const btn = document.getElementById("m-btn-hub-catalog");
+    if (!box) return;
+    if (!box.classList.contains("hidden") && box.childElementCount > 0) {
+      box.classList.add("hidden");
+      if (btn) btn.textContent = "Показать";
+      return;
+    }
+    const cfg = getApiCfg();
+    const hub = (cfg.hubUrl || "").trim().replace(/\/+$/, "");
+    if (!hub) {
+      toast("Укажите URL Community Hub во вкладке «Синк»");
+      return;
+    }
+    if (btn) btn.disabled = true;
+    box.classList.remove("hidden");
+    box.innerHTML = `<div class="sub">Загрузка каталога Hub...</div>`;
+    try {
+      const resp = await fetch(`${hub}/api/hub/list?limit=50`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      const tracks = data.tracks || [];
+      box.innerHTML = "";
+      if (!tracks.length) {
+        box.innerHTML = `<div class="sub">В базе ИИ-караоке пока нет треков.</div>`;
+      } else {
+        tracks.forEach((tr) => {
+          const row = document.createElement("div");
+          row.className = "track";
+          row.style.height = "46px";
+          const localTr = state.tracksById[tr.track_id];
+          const badge = localTr ? "Офлайн" : "Hub";
+          row.innerHTML = `
+            <div style="min-width:0;flex:1;">
+              <div class="title">${escapeHtml(tr.title)}</div>
+              <div class="sub">${escapeHtml(tr.artist)}</div>
+            </div>
+            <span class="sub" style="flex-shrink:0;">${badge}</span>
+          `;
+          row.addEventListener("click", async () => {
+            try {
+              const lr = await fetch(`${hub}/api/hub/lyrics/${encodeURIComponent(tr.track_id)}`);
+              if (!lr.ok) throw new Error(`HTTP ${lr.status}`);
+              const ldata = await lr.json();
+              if (localTr) {
+                localTr.lyrics_type = "ai_synced";
+                localTr.lyrics_data = ldata.lines || [];
+                await idbPut(STORE_TRACKS, localTr);
+                state.tracksById[localTr.id] = localTr;
+                state.queue = [localTr];
+                await playAt(0);
+                switchTab("karaoke");
+                toast("Запущено с караоке из Hub!");
+              } else {
+                const previewTr = {
+                  id: tr.track_id,
+                  title: tr.title,
+                  artist: tr.artist,
+                  lyrics_type: "ai_synced",
+                  lyrics_data: ldata.lines || [],
+                };
+                renderKaraoke(previewTr);
+                switchTab("karaoke");
+                toast("Караоке загружено с Hub (для аудио добавьте трек на ПК и синхронизируйте)");
+              }
+            } catch (e) {
+              toast(`Ошибка загрузки караоке: ${e.message}`);
+            }
+          });
+          box.appendChild(row);
+        });
+      }
+      if (btn) btn.textContent = "Скрыть";
+    } catch (err) {
+      box.innerHTML = `<div class="sub">Нет связи с Hub (${escapeHtml(err.message)})</div>`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
   // Старт
   loadFromIndexedDB().then(() => {
     renderOffline();
