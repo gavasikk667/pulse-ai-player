@@ -1284,6 +1284,22 @@
     return "";
   }
 
+  function b64ToBlob(b64, mime = "audio/mp4") {
+    const bin = atob(b64);
+    const len = bin.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+
+  function extractYtId(trackId) {
+    if (trackId && trackId.startsWith("youtube:")) {
+      const id = trackId.slice(8).trim();
+      if (/^[A-Za-z0-9_-]{11}$/.test(id)) return id;
+    }
+    return "";
+  }
+
   async function playHubTrack(tr, ldata) {
     const localTr = state.tracksById[tr.track_id];
     if (localTr) {
@@ -1298,6 +1314,41 @@
       return;
     }
 
+    const ytId = extractYtId(tr.track_id);
+    // 1. Прямое прослушивание на Android БЕЗ ПК (через нативный PulseMediaBridge)
+    if (ytId && window.PulseMediaBridge && typeof window.PulseMediaBridge.downloadYouTubeAudioBase64 === "function") {
+      toast(`Загружаю «${tr.title}»...`);
+      const streamTr = {
+        id: tr.track_id,
+        title: tr.title || tr.track_id,
+        artist: tr.artist || "",
+        duration: tr.duration || 0,
+        lyrics_type: "ai_synced",
+        lyrics_data: ldata.lines || [],
+      };
+      state.queue = [streamTr];
+      state.currentIndex = 0;
+      document.getElementById("m-title").textContent = streamTr.title;
+      document.getElementById("m-artist").textContent = streamTr.artist;
+      renderKaraoke(streamTr);
+      openMobileTab("karaoke");
+      await new Promise((r) => setTimeout(r, 30));
+      try {
+        const res = JSON.parse(window.PulseMediaBridge.downloadYouTubeAudioBase64(ytId));
+        if (!res.ok || !res.b64) throw new Error(res.error || "Не удалось получить аудио");
+        const blob = b64ToBlob(res.b64, res.mime || "audio/mp4");
+        if (state.currentAudioBlobUrl) URL.revokeObjectURL(state.currentAudioBlobUrl);
+        state.currentAudioBlobUrl = URL.createObjectURL(blob);
+        await audio.playUrl(state.currentAudioBlobUrl, { crossfade: false });
+        document.getElementById("m-play").innerHTML = ICON_PAUSE;
+        toast("Играет с караоке из Hub!");
+        return;
+      } catch (e) {
+        toast(`Ошибка прямого потока: ${e.message}`);
+      }
+    }
+
+    // 2. Fallback: стрим с ПК по Wi-Fi (если открыто в обычном браузере без APK)
     const webUrl = buildTrackWebUrl(tr.track_id);
     const pcTok = (localStorage.getItem(PC_TOKEN_KEY) || "").trim();
     if (state.pcUrl && webUrl) {
@@ -1335,17 +1386,15 @@
     };
     renderKaraoke(previewTr);
     openMobileTab("karaoke");
-    toast("Караоке загружено. Для прослушивания подключите ПК по Wi-Fi.");
+    toast("Караоке загружено. Для прослушивания нужен Android APK или ПК по Wi-Fi.");
   }
 
   async function saveHubTrackOffline(tr, btnEl) {
-    if (!state.pcUrl) {
-      toast("Для сохранения в офлайн подключите ПК по Wi-Fi во вкладке «Синк»");
-      return;
-    }
-    const webUrl = buildTrackWebUrl(tr.track_id);
-    if (!webUrl) {
-      toast("Этот трек нельзя подготовить автоматически — добавьте его в плейлист на ПК");
+    const ytId = extractYtId(tr.track_id);
+    const hasNative = ytId && window.PulseMediaBridge && typeof window.PulseMediaBridge.downloadYouTubeAudioBase64 === "function";
+
+    if (!hasNative && !state.pcUrl) {
+      toast("Для сохранения в офлайн используйте приложение Pulse.apk или подключите ПК");
       return;
     }
     if (btnEl) {
@@ -1355,31 +1404,59 @@
     toast(`Скачиваю «${tr.title}» в офлайн...`);
     try {
       const ldata = await hubFetchJson(`/api/hub/lyrics/${encodeURIComponent(tr.track_id)}`);
-      const prepResp = await fetch(`${state.pcUrl}/api/sync/prepare-track`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...getPcAuthHeaders() },
-        body: JSON.stringify({
-          id: tr.track_id,
-          title: tr.title || tr.track_id,
-          artist: tr.artist || "",
-          duration: tr.duration || 0,
-          webpage_url: webUrl,
-          thumbnail: buildTrackThumbUrl(tr.track_id),
-        }),
-      });
-      if (!prepResp.ok) throw new Error(`HTTP ${prepResp.status}`);
-      const prep = await prepResp.json();
-
       const mediaCache = await caches.open(MEDIA_CACHE);
-      const audioResp = await fetch(`${state.pcUrl}${prep.audio_url}`, { headers: getPcAuthHeaders() });
-      if (!audioResp.ok) throw new Error(`Audio HTTP ${audioResp.status}`);
-      await mediaCache.put(prep.audio_url, audioResp);
+      let audioCacheKey = `/api/sync/file/audio/${tr.track_id.replace(/[^A-Za-z0-9_-]/g, "_")}.m4a`;
+      let coverCacheKey = null;
 
-      if (prep.cover_url) {
+      if (hasNative) {
+        // Прямое скачивание на телефоне БЕЗ ПК!
+        await new Promise((r) => setTimeout(r, 30));
+        const res = JSON.parse(window.PulseMediaBridge.downloadYouTubeAudioBase64(ytId));
+        if (!res.ok || !res.b64) throw new Error(res.error || "Ошибка скачивания аудио");
+        const audioBlob = b64ToBlob(res.b64, res.mime || "audio/mp4");
+        await mediaCache.put(
+          audioCacheKey,
+          new Response(audioBlob, { headers: { "Content-Type": res.mime || "audio/mp4" } })
+        );
         try {
-          const covResp = await fetch(`${state.pcUrl}${prep.cover_url}`, { headers: getPcAuthHeaders() });
-          if (covResp.ok) await mediaCache.put(prep.cover_url, covResp);
+          const covRes = JSON.parse(window.PulseMediaBridge.downloadYouTubeCoverBase64(ytId));
+          if (covRes.ok && covRes.b64) {
+            coverCacheKey = `/api/sync/file/covers/${ytId}.jpg`;
+            const covBlob = b64ToBlob(covRes.b64, "image/jpeg");
+            await mediaCache.put(
+              coverCacheKey,
+              new Response(covBlob, { headers: { "Content-Type": "image/jpeg" } })
+            );
+          }
         } catch {}
+      } else {
+        const webUrl = buildTrackWebUrl(tr.track_id);
+        if (!webUrl) throw new Error("Не удалось определить ссылку на трек");
+        const prepResp = await fetch(`${state.pcUrl}/api/sync/prepare-track`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...getPcAuthHeaders() },
+          body: JSON.stringify({
+            id: tr.track_id,
+            title: tr.title || tr.track_id,
+            artist: tr.artist || "",
+            duration: tr.duration || 0,
+            webpage_url: webUrl,
+            thumbnail: buildTrackThumbUrl(tr.track_id),
+          }),
+        });
+        if (!prepResp.ok) throw new Error(`HTTP ${prepResp.status}`);
+        const prep = await prepResp.json();
+        audioCacheKey = prep.audio_url;
+        const audioResp = await fetch(`${state.pcUrl}${prep.audio_url}`, { headers: getPcAuthHeaders() });
+        if (!audioResp.ok) throw new Error(`Audio HTTP ${audioResp.status}`);
+        await mediaCache.put(audioCacheKey, audioResp);
+        if (prep.cover_url) {
+          coverCacheKey = prep.cover_url;
+          try {
+            const covResp = await fetch(`${state.pcUrl}${prep.cover_url}`, { headers: getPcAuthHeaders() });
+            if (covResp.ok) await mediaCache.put(coverCacheKey, covResp);
+          } catch {}
+        }
       }
 
       const savedTr = {
@@ -1387,8 +1464,8 @@
         title: tr.title || tr.track_id,
         artist: tr.artist || "",
         duration: tr.duration || 0,
-        audio_url: prep.audio_url,
-        cover_url: prep.cover_url || null,
+        audio_url: audioCacheKey,
+        cover_url: coverCacheKey,
         prepared: true,
         lyrics_type: "ai_synced",
         lyrics_data: ldata.lines || [],
@@ -1396,7 +1473,6 @@
       };
       await idbPut(STORE_TRACKS, savedTr);
 
-      // Добавляем в локальный офлайн-плейлист «Из Hub»
       const hubPlId = "hub_saved_offline";
       let hubPl = state.playlists.find((p) => p.id === hubPlId);
       if (!hubPl) {
