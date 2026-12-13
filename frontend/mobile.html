@@ -318,12 +318,26 @@
       <div class="card" style="display:flex;flex-direction:column;gap:10px;">
         <div class="title">Синхронизация с ПК по Wi-Fi</div>
         <div>
-          <div class="sub" style="margin-bottom:4px;">Адрес ПК (IP и порт)</div>
-          <input id="pc-url-input" type="text" class="input" placeholder="http://192.168.1.50:8765" />
+          <div class="sub" style="margin-bottom:4px;">Адрес ПК (HTTPS, IP и порт)</div>
+          <input id="pc-url-input" type="text" class="input" placeholder="https://192.168.1.50:8766" />
+        </div>
+        <div>
+          <div class="sub" style="margin-bottom:4px;">Токен сопряжения (с ПК)</div>
+          <input id="pc-token-input" type="password" class="input" placeholder="Вставьте токен из раздела Android / Wi-Fi на ПК" />
+        </div>
+        <div>
+          <div class="sub" style="margin-bottom:4px;">TLS SHA-256 Pin сертификата ПК</div>
+          <input id="pc-pin-input" type="text" class="input" placeholder="64-символьный SHA-256 отпечаток (из QR или настроек ПК)" />
         </div>
         <div class="row">
           <button id="btn-sync-all" class="btn primary" style="flex:1;">Синхронизация с ПК</button>
-          <button id="btn-save-pc-url" class="btn">Сохранить IP</button>
+          <button id="btn-save-pc-url" class="btn">Сохранить</button>
+        </div>
+        <div class="hint-text" style="text-align:left;">
+          Браузер может показать «Подключение не защищено»: используется самоподписанный сертификат локальной сети. Трафик шифруется; для максимальной защиты используйте приложение Pulse, оно проверяет отпечаток сертификата.
+        </div>
+        <div class="hint-text" style="text-align:left;">
+          В Chrome отпечаток можно сверить через «Не защищено» в адресной строке → «Сведения о сертификате» → «Отпечаток SHA-256». В публичных Wi-Fi сетях синхронизацию лучше выключать.
         </div>
         <div id="sync-progress" class="hidden">
           <div id="sync-progress-text" class="sub" style="color:var(--text);">Подготовка...</div>

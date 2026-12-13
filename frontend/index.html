@@ -275,15 +275,35 @@
         </div>
 
         <div class="card">
-          <h3 class="card-title">Подключение Android по Wi-Fi</h3>
+          <div class="row-between" style="margin-bottom:10px;">
+            <h3 class="card-title" style="margin:0;">Подключение Android по Wi-Fi (HTTPS + Токен)</h3>
+            <label class="checkbox-label">
+              <input id="android-lan-toggle" type="checkbox" />
+              <span>Синхронизация с телефоном (LAN)</span>
+            </label>
+          </div>
           <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
-            <img id="android-qr-img" src="/api/sync/qr" alt="QR" style="width:124px;height:124px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);flex-shrink:0;" />
-            <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:10px;">
+            <img id="android-qr-img" src="" alt="QR" style="width:124px;height:124px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);flex-shrink:0;" />
+            <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px;">
               <div class="toolbar-row">
-                <code id="android-mobile-url" class="code-box">http://...</code>
+                <code id="android-mobile-url" class="code-box">Включите синхронизацию с телефоном</code>
                 <button id="btn-copy-mobile-url" class="btn btn-primary">Копировать</button>
               </div>
-              <p class="field-hint" style="margin:0;">Отсканируйте QR-код на Android или откройте адрес в Chrome (в одной Wi-Fi сети) → меню → «Добавить на главный экран».</p>
+              <div class="toolbar-row">
+                <code id="android-sync-token" class="code-box" style="font-size:11px;">...</code>
+                <button id="btn-copy-sync-token" class="btn btn-sm">Токен</button>
+                <button id="btn-rotate-sync-token" class="btn btn-sm">Новый токен</button>
+              </div>
+              <div class="toolbar-row">
+                <code id="android-tls-pin" class="code-box" style="font-size:11px;word-break:break-all;">SHA-256 появится после включения LAN</code>
+                <button id="btn-copy-tls-pin" class="btn btn-sm">Копировать SHA-256</button>
+              </div>
+              <p class="field-hint" style="margin:0;">
+                Браузер может показать «Подключение не защищено»: используется самоподписанный сертификат локальной сети. Трафик шифруется; для максимальной защиты используйте приложение Pulse, оно проверяет отпечаток сертификата.
+              </p>
+              <p class="field-hint" style="margin:0;">
+                <strong>Как сверить в Chrome:</strong> нажмите «Не защищено» в адресной строке → «Сертификат недействителен» / «Сведения о сертификате» → сравните поле «Отпечаток SHA-256» с кодом выше. В публичных Wi-Fi сетях синхронизацию лучше выключать.
+              </p>
             </div>
           </div>
         </div>
@@ -500,7 +520,7 @@
             <input id="set-hub-url" type="text" placeholder="Например: http://127.0.0.1:8790 или https://hub.example.com" class="input" />
           </div>
           <label class="checkbox-label">
-            <input id="set-hub-share" type="checkbox" checked />
+            <input id="set-hub-share" type="checkbox" />
             <span>Автоматически делиться моим ИИ-караоке с сообществом (только JSON таймкодов)</span>
           </label>
           <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px;display:flex;flex-direction:column;gap:8px;">
@@ -514,6 +534,20 @@
             <div>
               <button id="btn-install-gpu-karaoke" type="button" class="btn btn-sm">Установить PyTorch CUDA + Whisper</button>
             </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <h3 class="card-title">Безопасность LAN-синхронизации (TLS SHA-256)</h3>
+            <button id="btn-settings-copy-tls-pin" type="button" class="btn btn-xs">Копировать</button>
+          </div>
+          <div>
+            <label class="field-label">SHA-256 отпечаток локального сертификата ПК</label>
+            <code id="settings-tls-pin" class="code-box" style="display:block;font-size:11px;word-break:break-all;">Включите LAN-синхронизацию в разделе «Android / Wi-Fi»</code>
+          </div>
+          <div class="field-hint">
+            В Chrome: «Не защищено» в адресной строке → «Сведения о сертификате» → сравните «Отпечаток SHA-256». В публичных Wi-Fi сетях синхронизацию лучше выключать.
           </div>
         </div>
 

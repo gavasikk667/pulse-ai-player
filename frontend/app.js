@@ -64,7 +64,15 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeImageUrl(url) {
+    const s = String(url || "").trim();
+    if (!s) return "";
+    if (/^(https?:\/\/|\/|blob:)/i.test(s)) return s;
+    return "";
   }
 
   function setSliderFill(inputEl, fillEl) {
@@ -98,10 +106,13 @@
     }, 4000);
   }
 
+  let PULSE_TOKEN = document.querySelector('meta[name="pulse-token"]')?.content || "";
+
   async function apiFetch(url, options = {}) {
+    const authHeaders = PULSE_TOKEN ? { Authorization: `Bearer ${PULSE_TOKEN}` } : {};
     const res = await fetch(url, {
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       ...options,
+      headers: { "Content-Type": "application/json", ...authHeaders, ...(options.headers || {}) },
     });
     let data = null;
     try {
@@ -131,7 +142,7 @@
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       switchTab(btn.dataset.tab);
-      if (btn.dataset.tab === "android") loadAndroidSyncInfo();
+      if (btn.dataset.tab === "android" || btn.dataset.tab === "settings") loadAndroidSyncInfo();
     });
   });
 
@@ -158,8 +169,8 @@
     row.innerHTML = `
       <div class="track-thumb play-trigger">
         ${
-          track.thumbnail
-            ? `<img src="${escapeHtml(track.thumbnail)}" loading="lazy" />`
+          safeImageUrl(track.thumbnail)
+            ? `<img src="${escapeHtml(safeImageUrl(track.thumbnail))}" loading="lazy" />`
             : `<svg class="icon" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`
         }
         <div class="track-thumb-overlay">
@@ -336,7 +347,7 @@
     seekBar.value = "0";
     setSliderFill(seekBar, seekFill);
 
-    const streamUrl = `/api/stream?url=${encodeURIComponent(track.webpage_url)}&_t=${attemptId}`;
+    const streamUrl = `/api/stream?url=${encodeURIComponent(track.webpage_url)}&token=${encodeURIComponent(PULSE_TOKEN)}&_t=${attemptId}`;
     audio.playUrl(streamUrl, { crossfade }).catch((err) => {
       if (attemptId !== state.playAttemptId) return;
       if (err && err.name === "AbortError") return;
@@ -1460,7 +1471,13 @@
   function syncSettingsUI() {
     document.getElementById("set-ollama-url").value = state.settings.ollama_url;
     document.getElementById("set-proxy").value = state.settings.proxy;
-    document.getElementById("set-genius-token").value = state.settings.genius_token || "";
+    const geniusEl = document.getElementById("set-genius-token");
+    if (geniusEl) {
+      geniusEl.value = "";
+      geniusEl.placeholder = state.settings.genius_token_set
+        ? `Сохранён (${state.settings.genius_token_masked || "****"})`
+        : "Опционально (официальный Genius API)";
+    }
     const duckChk = document.getElementById("set-ducking");
     const duckApps = document.getElementById("set-ducking-apps");
     const rpcChk = document.getElementById("set-discord-rpc");
@@ -1472,7 +1489,7 @@
     if (rpcChk) rpcChk.checked = (state.settings.discord_rpc ?? "1") === "1";
     if (rpcId) rpcId.value = state.settings.discord_client_id || "";
     if (hubUrl) hubUrl.value = state.settings.community_hub_url || "";
-    if (hubShare) hubShare.checked = (state.settings.community_share ?? "1") === "1";
+    if (hubShare) hubShare.checked = (state.settings.community_share ?? "0") === "1";
 
     const provider = state.settings.ai_provider || "ollama";
     document.querySelectorAll("#ai-provider-seg .seg-btn").forEach((b) => {
@@ -1484,7 +1501,12 @@
     const apiKey = document.getElementById("set-api-key");
     const apiModel = document.getElementById("set-api-model");
     if (apiBase) apiBase.value = state.settings.api_base_url || "https://api.groq.com/openai/v1";
-    if (apiKey) apiKey.value = state.settings.api_key || "";
+    if (apiKey) {
+      apiKey.value = "";
+      apiKey.placeholder = state.settings.api_key_set
+        ? `Сохранён (${state.settings.api_key_masked || "****"})`
+        : "gsk_... / sk-... / AIza...";
+    }
     if (apiModel) apiModel.value = state.settings.api_model || "llama-3.3-70b-versatile";
 
     const select = document.getElementById("set-model-select");
@@ -1677,7 +1699,7 @@
         modelText.textContent = state.settings.api_model || "API";
         return;
       }
-      const data = await apiFetch("/api/health");
+      const data = await apiFetch("/api/ollama/status");
       modelText.textContent = data.active_model;
       dot.classList.toggle("is-online", Boolean(data.ollama.online));
       text.textContent = data.ollama.online ? "Ollama подключена" : "Ollama не запущена";
@@ -1736,7 +1758,33 @@
   async function loadAndroidSyncInfo() {
     try {
       const data = await apiFetch("/api/sync/info");
-      document.getElementById("android-mobile-url").textContent = data.mobile_url;
+      if (data.sync_token) PULSE_TOKEN = data.sync_token;
+      const lanToggle = document.getElementById("android-lan-toggle");
+      if (lanToggle) lanToggle.checked = Boolean(data.lan_sync_enabled);
+      const urlEl = document.getElementById("android-mobile-url");
+      if (urlEl) {
+        urlEl.textContent = data.lan_sync_enabled
+          ? data.mobile_url
+          : "Выключено (сервер слушает только 127.0.0.1)";
+      }
+      const tokEl = document.getElementById("android-sync-token");
+      if (tokEl) tokEl.textContent = data.sync_token || "";
+      const pinEl = document.getElementById("android-tls-pin");
+      if (pinEl) {
+        pinEl.textContent = data.tls_pin_sha256
+          ? data.tls_pin_sha256
+          : "SHA-256 появится после включения LAN";
+      }
+      const settingsPinEl = document.getElementById("settings-tls-pin");
+      if (settingsPinEl) {
+        settingsPinEl.textContent = data.tls_pin_sha256
+          ? data.tls_pin_sha256
+          : "Включите LAN-синхронизацию в разделе «Android / Wi-Fi»";
+      }
+      const qrImg = document.getElementById("android-qr-img");
+      if (qrImg) {
+        qrImg.src = `/api/sync/qr?token=${encodeURIComponent(PULSE_TOKEN)}&_t=${Date.now()}`;
+      }
 
       const list = document.getElementById("android-playlists-list");
       list.innerHTML = "";
@@ -1795,6 +1843,49 @@
   }
 
   document.getElementById("btn-refresh-sync").addEventListener("click", loadAndroidSyncInfo);
+  document.getElementById("android-lan-toggle")?.addEventListener("change", async (e) => {
+    try {
+      const enabled = Boolean(e.target.checked);
+      await apiFetch("/api/sync/toggle-lan", {
+        method: "POST",
+        body: JSON.stringify({ enabled }),
+      });
+      await loadAndroidSyncInfo();
+      showToast(
+        enabled
+          ? "LAN-синхронизация (HTTPS) включена."
+          : "LAN-синхронизация выключена (сервер слушает только 127.0.0.1)."
+      );
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+  document.getElementById("btn-copy-sync-token")?.addEventListener("click", () => {
+    const tok = document.getElementById("android-sync-token")?.textContent || "";
+    if (tok && navigator.clipboard) {
+      navigator.clipboard.writeText(tok).then(() => showToast("Токен сопряжения скопирован."));
+    }
+  });
+  const copyTlsPin = () => {
+    const pin = (document.getElementById("android-tls-pin")?.textContent || "").trim();
+    if (/^[0-9A-F]{64}$/i.test(pin) && navigator.clipboard) {
+      navigator.clipboard.writeText(pin).then(() => showToast("SHA-256 отпечаток сертификата скопирован."));
+    } else {
+      showToast("Сначала включите LAN-синхронизацию в разделе «Android / Wi-Fi».");
+    }
+  };
+  document.getElementById("btn-copy-tls-pin")?.addEventListener("click", copyTlsPin);
+  document.getElementById("btn-settings-copy-tls-pin")?.addEventListener("click", copyTlsPin);
+  document.getElementById("btn-rotate-sync-token")?.addEventListener("click", async () => {
+    try {
+      const data = await apiFetch("/api/sync/rotate-token", { method: "POST" });
+      if (data.sync_token) PULSE_TOKEN = data.sync_token;
+      await loadAndroidSyncInfo();
+      showToast("Токен сопряжения обновлён. Повторно сопрягите телефон.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
   document.getElementById("btn-copy-mobile-url").addEventListener("click", () => {
     const url = document.getElementById("android-mobile-url").textContent;
     if (navigator.clipboard) {
@@ -2278,7 +2369,7 @@
   function connectSystemCommandsSSE() {
     if (typeof EventSource === "undefined") return;
     try {
-      const es = new EventSource("/api/system/commands");
+      const es = new EventSource(`/api/system/commands?token=${encodeURIComponent(PULSE_TOKEN)}`);
       es.onmessage = (ev) => {
         let payload = null;
         try { payload = JSON.parse(ev.data); } catch { return; }

@@ -25,11 +25,13 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "discord_rpc": "1",
     "discord_client_id": "",
     "community_hub_url": "",
-    "community_share": "1",
+    "community_share": "0",
     "ai_provider": "ollama",
     "api_base_url": "https://api.groq.com/openai/v1",
     "api_key": "",
     "api_model": "llama-3.3-70b-versatile",
+    "lan_sync_enabled": "0",
+    "sync_token": "",
 }
 
 LYRICS_PRIORITY = {
@@ -684,3 +686,32 @@ def get_taste_stats() -> dict[str, Any]:
         "top_artists_detail": [dict(r) for r in top_artists_rows if r["artist"]],
         "top_tracks": [dict(r) for r in top_tracks_rows],
     }
+
+
+def get_setting(key: str, default: str = "") -> str:
+    return get_settings().get(key, default)
+
+
+def set_setting(key: str, value: str) -> None:
+    update_settings({key: str(value)})
+
+
+def get_or_create_sync_token() -> str:
+    """Возвращает случайный 32+ байтовый токен сопряжения (создаёт при первом вызове)."""
+    import secrets
+
+    tok = get_setting("sync_token", "").strip()
+    if len(tok) >= 32:
+        return tok
+    tok = secrets.token_urlsafe(32)
+    set_setting("sync_token", tok)
+    return tok
+
+
+def rotate_sync_token() -> str:
+    """Генерирует новый 32+ байтовый токен сопряжения."""
+    import secrets
+
+    tok = secrets.token_urlsafe(32)
+    set_setting("sync_token", tok)
+    return tok

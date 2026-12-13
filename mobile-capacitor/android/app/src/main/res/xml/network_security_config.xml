@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Pulse Network Security Config:
+  - Cleartext HTTP is strictly disabled globally (cleartextTrafficPermitted="false").
+  - PC LAN sync uses HTTPS with a self-signed certificate verified via SHA-256 certificate pinning
+    in MainActivity.java (PulseTlsBridge).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

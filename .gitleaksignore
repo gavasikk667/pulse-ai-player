@@ -1,0 +1,4 @@
+# False positives: public Groq model name "llama-3.3-70b-versatile" next to api_model/apiModel field
+4a55ecaf09c95bbe4059731480bfc2e0a1670ed9:backend/database.py:generic-api-key:32
+4a55ecaf09c95bbe4059731480bfc2e0a1670ed9:frontend/mobile.js:generic-api-key:871
+4a55ecaf09c95bbe4059731480bfc2e0a1670ed9:mobile-capacitor/www/mobile.js:generic-api-key:871
