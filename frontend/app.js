@@ -701,8 +701,8 @@
   // --- ИИ-Диджей ---
   function syncAiModeButtons() {
     const model = state.settings.ollama_model;
-    document.getElementById("btn-mode-quality").classList.toggle("is-active", model === MODEL_QUALITY);
-    document.getElementById("btn-mode-fast").classList.toggle("is-active", model === MODEL_FAST);
+    document.getElementById("btn-mode-quality")?.classList.toggle("is-active", model === MODEL_QUALITY);
+    document.getElementById("btn-mode-fast")?.classList.toggle("is-active", model === MODEL_FAST);
   }
 
   async function quickSwitchModel(newModel) {
@@ -720,8 +720,8 @@
     }
   }
 
-  document.getElementById("btn-mode-quality").addEventListener("click", () => quickSwitchModel(MODEL_QUALITY));
-  document.getElementById("btn-mode-fast").addEventListener("click", () => quickSwitchModel(MODEL_FAST));
+  document.getElementById("btn-mode-quality")?.addEventListener("click", () => quickSwitchModel(MODEL_QUALITY));
+  document.getElementById("btn-mode-fast")?.addEventListener("click", () => quickSwitchModel(MODEL_FAST));
 
   document.querySelectorAll(".ai-preset").forEach((btn) => {
     btn.addEventListener("click", () => {
