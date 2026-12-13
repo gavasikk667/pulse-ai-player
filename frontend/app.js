@@ -3101,8 +3101,12 @@
 
     document.getElementById("btn-install-gpu-karaoke")?.addEventListener("click", async () => {
       try {
-        await apiFetch("/api/system/install-gpu-karaoke", { method: "POST" });
-        showToast("Запущено окно установки PyTorch CUDA + Whisper.");
+        const res = await apiFetch("/api/system/install-gpu-karaoke", { method: "POST" });
+        if (res && res.started) {
+          showToast("Запущено окно установки PyTorch CUDA + Whisper.");
+        } else if (res && res.message) {
+          showToast(res.message);
+        }
       } catch (err) {
         showToast(err.message);
       }
@@ -3112,10 +3116,29 @@
       .then((st) => {
         const badge = document.getElementById("gpu-karaoke-badge");
         const btn = document.getElementById("btn-install-gpu-karaoke");
+        const hint = document.getElementById("gpu-karaoke-hint");
+        const frozenNote = document.getElementById("gpu-karaoke-frozen-note");
         const isEn = window.PulseI18n && window.PulseI18n.getLang() === "en";
         const gpuLabel = st.gpu_name && st.gpu_name !== "Unknown GPU" ? st.gpu_name : "";
+        const releasesUrl = st.releases_url || "https://github.com/gavasikk667/pulse-ai-player/releases/latest";
 
-        if (badge) {
+        if (st.is_frozen) {
+          if (btn) btn.classList.add("hidden");
+          if (hint) hint.classList.add("hidden");
+          if (frozenNote) {
+            frozenNote.classList.remove("hidden");
+            if (isEn) {
+              frozenNote.innerHTML =
+                `Local GPU AI karaoke is available in the full version (Pulse-Windows.zip). In this portable EXE, timestamps are loaded from Community Hub and LRCLIB. ` +
+                `<a href="${escapeHtml(releasesUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--text);text-decoration:underline;">Releases page</a>`;
+            }
+          }
+          if (badge) {
+            badge.textContent = gpuLabel
+              ? `${isEn ? "Portable EXE" : "Портативный EXE"} · ${gpuLabel}`
+              : (isEn ? "Portable EXE" : "Портативный EXE");
+          }
+        } else if (badge) {
           if (st.installed && st.weights_ready) {
             badge.textContent = gpuLabel
               ? `${isEn ? "Installed" : "Установлено"} · ${gpuLabel}`
@@ -3154,7 +3177,18 @@
               } catch {}
             };
 
-            if (st.cuda_recommended) {
+            if (st.is_frozen) {
+              titleEl.textContent = isEn ? "Portable EXE Mode" : "Портативная версия (.exe)";
+              descEl.textContent = isEn
+                ? "Local GPU AI karaoke is available in the full version (Pulse-Windows.zip). In this portable version, karaoke timestamps are loaded from Community Hub and LRCLIB."
+                : "Локальное ИИ-караоке на GPU доступно в полной версии (Pulse-Windows.zip). В этой версии таймкоды берутся из Community Hub и LRCLIB.";
+              laterBtn.textContent = isEn ? "Got it" : "Понятно";
+              actionBtn.textContent = isEn ? "Open Releases" : "Страница релизов";
+              actionBtn.onclick = async () => {
+                await dismiss();
+                window.open(releasesUrl, "_blank", "noopener,noreferrer");
+              };
+            } else if (st.cuda_recommended) {
               titleEl.textContent = isEn ? "NVIDIA GPU Detected" : "Обнаружена видеокарта NVIDIA";
               descEl.textContent = isEn
                 ? "Your GPU supports CUDA acceleration. Would you like to download PyTorch CUDA (~2.5 GB) and Whisper weights (~500 MB) to generate accurate AI karaoke locally for rare remixes and sped-up tracks?"

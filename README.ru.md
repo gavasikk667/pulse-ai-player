@@ -48,16 +48,15 @@
 
 ## Установка и сборка из исходников
 
-### Windows (быстрый старт)
-```bat
-git clone https://github.com/gavasikk667/pulse-ai-player.git
-cd pulse-ai-player
-install.bat
-```
-Для опционального локального ИИ-караоке (PyTorch CUDA + Whisper ~3 ГБ):
-```bat
-install_gpu_karaoke.bat
-```
+### Windows — какую версию выбрать?
+
+| Версия | Файл | Кому подходит | Локальное ИИ-караоке на GPU |
+|---|---|---|---|
+| **Портативный EXE** | `PulseAIPlayer.exe` (~48 МБ) | Большинству пользователей — без установки Python, скачал и запустил | Таймкоды из Community Hub и LRCLIB |
+| **Полная версия (ZIP)** | `Pulse-Windows.zip` | Пользователям с NVIDIA GPU, которые хотят сами генерировать таймкоды для редких ремиксов | Поддерживается (опционально `install_gpu_karaoke.bat`) |
+
+- **Портативный EXE:** скачайте `PulseAIPlayer.exe` из [GitHub Releases](https://github.com/gavasikk667/pulse-ai-player/releases/latest) и запустите.
+- **Полная версия (ZIP):** скачайте `Pulse-Windows.zip` из [GitHub Releases](https://github.com/gavasikk667/pulse-ai-player/releases/latest), распакуйте и запустите `install.bat` (требуется Python 3.11+ с [python.org](https://www.python.org/downloads/)). Для опционального локального GPU-караоке (~3 ГБ) запустите `install_gpu_karaoke.bat`.
 
 ### Android APK (сборка из исходников)
 Требуются Node.js 18+, JDK 17 и Android SDK:

@@ -42,18 +42,15 @@ A minimalist, monochrome, ad-free music player for **Windows** and **Android** p
 
 ## Quick Start
 
-### Windows
-- **Portable EXE:** Download `PulseAIPlayer.exe` from [GitHub Releases](https://github.com/gavasikk667/pulse-ai-player/releases/latest) and run it.
-- **From Source (recommended if you want local GPU karaoke):**
-  ```bat
-  git clone https://github.com/gavasikk667/pulse-ai-player.git
-  cd pulse-ai-player
-  install.bat
-  ```
-  Optional local GPU AI Karaoke (PyTorch CUDA + Whisper ~3 GB):
-  ```bat
-  install_gpu_karaoke.bat
-  ```
+### Windows — Which Version Should I Choose?
+
+| Version | File | Best for | Local GPU Karaoke (CUDA + Whisper) |
+|---|---|---|---|
+| **Portable EXE** | `PulseAIPlayer.exe` (~48 MB) | Most users — zero setup, no Python required, download & run | Uses Community Hub & LRCLIB |
+| **Full Edition (ZIP)** | `Pulse-Windows.zip` | Power users with NVIDIA GPU who want local AI karaoke generation | Supported (optional `install_gpu_karaoke.bat`) |
+
+- **Portable EXE:** Download `PulseAIPlayer.exe` from [GitHub Releases](https://github.com/gavasikk667/pulse-ai-player/releases/latest) and run it directly.
+- **Full Edition (ZIP):** Download `Pulse-Windows.zip` from [GitHub Releases](https://github.com/gavasikk667/pulse-ai-player/releases/latest), extract it, and run `install.bat` (requires Python 3.11+ from [python.org](https://www.python.org/downloads/)). To add optional local GPU AI karaoke (~3 GB), run `install_gpu_karaoke.bat`.
 
 ### Android
 - Download the signed `Pulse.apk` from [GitHub Releases](https://github.com/gavasikk667/pulse-ai-player/releases/latest).

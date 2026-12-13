@@ -528,8 +528,12 @@
               <span class="field-label" style="margin:0;">Локальное ИИ-караоке на ПК (PyTorch CUDA ~2.5 ГБ + Whisper ~500 МБ)</span>
               <span id="gpu-karaoke-badge" class="hotkey-kbd">Проверка...</span>
             </div>
-            <div class="field-hint">
+            <div id="gpu-karaoke-hint" class="field-hint">
               Нужно, если вы хотите сами генерировать точные таймкоды караоке для редких ремиксов, sped up и андеграунд-треков, которых нет в общей базе, и делиться ими с другими пользователями.
+            </div>
+            <div id="gpu-karaoke-frozen-note" class="hidden field-hint" style="color:var(--text);">
+              Локальное ИИ-караоке на GPU доступно в полной версии (Pulse-Windows.zip). В этой версии таймкоды берутся из Community Hub и LRCLIB.
+              <a href="https://github.com/gavasikk667/pulse-ai-player/releases/latest" target="_blank" rel="noopener noreferrer" style="color:var(--text);text-decoration:underline;margin-left:4px;">Страница релизов</a>
             </div>
             <div>
               <button id="btn-install-gpu-karaoke" type="button" class="btn btn-sm">Установить PyTorch CUDA + Whisper</button>

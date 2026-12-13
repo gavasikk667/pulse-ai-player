@@ -1169,16 +1169,20 @@ def _detect_gpu_info() -> dict[str, Any]:
 
 @app.get("/api/system/gpu-karaoke-status")
 async def api_gpu_karaoke_status() -> dict[str, Any]:
+    is_frozen = bool(getattr(sys, "frozen", False))
     installed = False
-    try:
-        import stable_whisper  # noqa: F401
-        installed = True
-    except Exception:
-        installed = False
+    if not is_frozen:
+        try:
+            import stable_whisper  # noqa: F401
+            installed = True
+        except Exception:
+            installed = False
     weights_ok = (BUNDLE_DIR / "dist" / "models" / "faster-whisper-small" / "model.bin").exists()
     gpu = await asyncio.to_thread(_detect_gpu_info)
     prompt_seen = db.get_setting("gpu_onboarding_seen", "0") == "1"
     return {
+        "is_frozen": is_frozen,
+        "releases_url": "https://github.com/gavasikk667/pulse-ai-player/releases/latest",
         "installed": installed,
         "weights_ready": weights_ok,
         "prompt_seen": prompt_seen,
@@ -1194,13 +1198,26 @@ async def api_gpu_onboarding_dismiss() -> dict[str, Any]:
 
 @app.post("/api/system/install-gpu-karaoke")
 async def api_install_gpu_karaoke() -> dict[str, Any]:
+    releases_url = "https://github.com/gavasikk667/pulse-ai-player/releases/latest"
+    if getattr(sys, "frozen", False):
+        return {
+            "started": False,
+            "is_frozen": True,
+            "releases_url": releases_url,
+            "message": "Локальное ИИ-караоке на GPU доступно в полной версии (Pulse-Windows.zip). В этой версии таймкоды берутся из Community Hub и LRCLIB.",
+        }
     bat = BUNDLE_DIR / "install_gpu_karaoke.bat"
     if not bat.is_file():
-        raise HTTPException(status_code=404, detail="Скрипт install_gpu_karaoke.bat не найден.")
+        return {
+            "started": False,
+            "is_frozen": True,
+            "releases_url": releases_url,
+            "message": "Локальное ИИ-караоке на GPU доступно в полной версии (Pulse-Windows.zip). В этой версии таймкоды берутся из Community Hub и LRCLIB.",
+        }
     import subprocess
 
     subprocess.Popen(["cmd.exe", "/c", "start", "", str(bat)], cwd=str(BUNDLE_DIR))
-    return {"started": True}
+    return {"started": True, "is_frozen": False}
 
 
 @app.get("/api/system/commands")
