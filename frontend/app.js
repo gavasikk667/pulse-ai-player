@@ -142,7 +142,7 @@
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       switchTab(btn.dataset.tab);
-      if (btn.dataset.tab === "android") loadAndroidSyncInfo();
+      if (btn.dataset.tab === "android" || btn.dataset.tab === "settings") loadAndroidSyncInfo();
     });
   });
 
@@ -1772,8 +1772,14 @@
       const pinEl = document.getElementById("android-tls-pin");
       if (pinEl) {
         pinEl.textContent = data.tls_pin_sha256
-          ? `TLS SHA-256 Pin: ${data.tls_pin_sha256}`
-          : "";
+          ? data.tls_pin_sha256
+          : "SHA-256 появится после включения LAN";
+      }
+      const settingsPinEl = document.getElementById("settings-tls-pin");
+      if (settingsPinEl) {
+        settingsPinEl.textContent = data.tls_pin_sha256
+          ? data.tls_pin_sha256
+          : "Включите LAN-синхронизацию в разделе «Android / Wi-Fi»";
       }
       const qrImg = document.getElementById("android-qr-img");
       if (qrImg) {
@@ -1860,6 +1866,16 @@
       navigator.clipboard.writeText(tok).then(() => showToast("Токен сопряжения скопирован."));
     }
   });
+  const copyTlsPin = () => {
+    const pin = (document.getElementById("android-tls-pin")?.textContent || "").trim();
+    if (/^[0-9A-F]{64}$/i.test(pin) && navigator.clipboard) {
+      navigator.clipboard.writeText(pin).then(() => showToast("SHA-256 отпечаток сертификата скопирован."));
+    } else {
+      showToast("Сначала включите LAN-синхронизацию в разделе «Android / Wi-Fi».");
+    }
+  };
+  document.getElementById("btn-copy-tls-pin")?.addEventListener("click", copyTlsPin);
+  document.getElementById("btn-settings-copy-tls-pin")?.addEventListener("click", copyTlsPin);
   document.getElementById("btn-rotate-sync-token")?.addEventListener("click", async () => {
     try {
       const data = await apiFetch("/api/sync/rotate-token", { method: "POST" });

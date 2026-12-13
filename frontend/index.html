@@ -294,8 +294,16 @@
                 <button id="btn-copy-sync-token" class="btn btn-sm">Токен</button>
                 <button id="btn-rotate-sync-token" class="btn btn-sm">Новый токен</button>
               </div>
-              <div id="android-tls-pin" class="field-hint" style="margin:0;font-family:monospace;font-size:11px;word-break:break-all;"></div>
-              <p class="field-hint" style="margin:0;">Когда переключатель выключен, сервер слушает только 127.0.0.1. При включении открывается защищённый HTTPS-порт в локальной Wi-Fi сети с обязательным токеном.</p>
+              <div class="toolbar-row">
+                <code id="android-tls-pin" class="code-box" style="font-size:11px;word-break:break-all;">SHA-256 появится после включения LAN</code>
+                <button id="btn-copy-tls-pin" class="btn btn-sm">Копировать SHA-256</button>
+              </div>
+              <p class="field-hint" style="margin:0;">
+                Браузер может показать «Подключение не защищено»: используется самоподписанный сертификат локальной сети. Трафик шифруется; для максимальной защиты используйте приложение Pulse, оно проверяет отпечаток сертификата.
+              </p>
+              <p class="field-hint" style="margin:0;">
+                <strong>Как сверить в Chrome:</strong> нажмите «Не защищено» в адресной строке → «Сертификат недействителен» / «Сведения о сертификате» → сравните поле «Отпечаток SHA-256» с кодом выше. В публичных Wi-Fi сетях синхронизацию лучше выключать.
+              </p>
             </div>
           </div>
         </div>
@@ -526,6 +534,20 @@
             <div>
               <button id="btn-install-gpu-karaoke" type="button" class="btn btn-sm">Установить PyTorch CUDA + Whisper</button>
             </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <h3 class="card-title">Безопасность LAN-синхронизации (TLS SHA-256)</h3>
+            <button id="btn-settings-copy-tls-pin" type="button" class="btn btn-xs">Копировать</button>
+          </div>
+          <div>
+            <label class="field-label">SHA-256 отпечаток локального сертификата ПК</label>
+            <code id="settings-tls-pin" class="code-box" style="display:block;font-size:11px;word-break:break-all;">Включите LAN-синхронизацию в разделе «Android / Wi-Fi»</code>
+          </div>
+          <div class="field-hint">
+            В Chrome: «Не защищено» в адресной строке → «Сведения о сертификате» → сравните «Отпечаток SHA-256». В публичных Wi-Fi сетях синхронизацию лучше выключать.
           </div>
         </div>
 

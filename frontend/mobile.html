@@ -333,6 +333,12 @@
           <button id="btn-sync-all" class="btn primary" style="flex:1;">Синхронизация с ПК</button>
           <button id="btn-save-pc-url" class="btn">Сохранить</button>
         </div>
+        <div class="hint-text" style="text-align:left;">
+          Браузер может показать «Подключение не защищено»: используется самоподписанный сертификат локальной сети. Трафик шифруется; для максимальной защиты используйте приложение Pulse, оно проверяет отпечаток сертификата.
+        </div>
+        <div class="hint-text" style="text-align:left;">
+          В Chrome отпечаток можно сверить через «Не защищено» в адресной строке → «Сведения о сертификате» → «Отпечаток SHA-256». В публичных Wi-Fi сетях синхронизацию лучше выключать.
+        </div>
         <div id="sync-progress" class="hidden">
           <div id="sync-progress-text" class="sub" style="color:var(--text);">Подготовка...</div>
           <div class="bar-bg"><div id="sync-progress-bar" class="bar-fill"></div></div>
