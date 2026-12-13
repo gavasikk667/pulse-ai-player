@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -94,9 +94,101 @@ app.add_middleware(
 )
 
 
+import secrets
+import time
+from collections import deque
+
+_LAN_SERVER_CONTROLLER = None
+_AUTH_FAILS: dict[str, deque[float]] = {}
+_AUTH_MAX_FAILS = 10
+_AUTH_WINDOW_SEC = 300.0
+_PUBLIC_PATHS = {"/api/health", "/mobile", "/manifest.json", "/sw.js", "/service-worker.js", "/favicon.ico"}
+
+
+def register_lan_server_controller(fn) -> None:
+    global _LAN_SERVER_CONTROLLER
+    _LAN_SERVER_CONTROLLER = fn
+
+
+def _mask_secret(val: str) -> str:
+    s = (val or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 8:
+        return "****"
+    return f"{s[:4]}...{s[-4:]}"
+
+
+def _mask_settings_dict(raw: dict[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = dict(raw)
+    api_key = raw.get("api_key", "")
+    genius_tok = raw.get("genius_token", "")
+    out["api_key"] = ""
+    out["api_key_set"] = bool(api_key)
+    out["api_key_masked"] = _mask_secret(api_key)
+    out["genius_token"] = ""
+    out["genius_token_set"] = bool(genius_tok)
+    out["genius_token_masked"] = _mask_secret(genius_tok)
+    out.pop("sync_token", None)
+    return out
+
+
+def _is_rate_limited_auth(ip: str) -> bool:
+    now = time.monotonic()
+    q = _AUTH_FAILS.get(ip)
+    if not q:
+        return False
+    while q and now - q[0] > _AUTH_WINDOW_SEC:
+        q.popleft()
+    return len(q) >= _AUTH_MAX_FAILS
+
+
+def _record_auth_fail(ip: str) -> None:
+    now = time.monotonic()
+    q = _AUTH_FAILS.setdefault(ip, deque())
+    while q and now - q[0] > _AUTH_WINDOW_SEC:
+        q.popleft()
+    q.append(now)
+
+
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
-    response = await call_next(request)
+    path = request.url.path
+    client_ip = request.client.host if request.client else "unknown"
+
+    if request.method != "OPTIONS" and path.startswith("/api/") and path not in _PUBLIC_PATHS:
+        if _is_rate_limited_auth(client_ip):
+            return JSONResponse(
+                {"detail": "Too many failed authentication attempts. Try again later."},
+                status_code=429,
+                headers={"X-Content-Type-Options": "nosniff"},
+            )
+
+        expected = db.get_or_create_sync_token()
+        auth_hdr = request.headers.get("authorization", "")
+        provided = ""
+        if auth_hdr.lower().startswith("bearer "):
+            provided = auth_hdr[7:].strip()
+        elif request.query_params.get("token"):
+            provided = request.query_params.get("token", "").strip()
+
+        if not provided or not secrets.compare_digest(provided, expected):
+            _record_auth_fail(client_ip)
+            return JSONResponse(
+                {"detail": "Unauthorized"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer", "X-Content-Type-Options": "nosniff"},
+            )
+
+    try:
+        response = await call_next(request)
+    except Exception:
+        return JSONResponse(
+            {"detail": "Internal server error"},
+            status_code=500,
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -278,8 +370,15 @@ def _build_chunked_range(range_header: str | None) -> str:
 
 
 @app.get("/")
-async def serve_index() -> FileResponse:
-    return FileResponse(FRONTEND_DIR / "index.html")
+async def serve_index(request: Request) -> Response:
+    client_ip = request.client.host if request.client else ""
+    if client_ip not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(status_code=403, detail="Desktop UI is available on localhost only.")
+    html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+    token = db.get_or_create_sync_token()
+    meta_tag = f'<meta name="pulse-token" content="{token}" />'
+    html = html.replace("</head>", f"  {meta_tag}\n</head>", 1)
+    return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/mobile")
@@ -304,6 +403,11 @@ async def serve_sw() -> FileResponse:
 
 @app.get("/api/health")
 async def api_health() -> dict[str, Any]:
+    return {"status": "ok"}
+
+
+@app.get("/api/ollama/status")
+async def api_ollama_status() -> dict[str, Any]:
     settings = db.get_settings()
     ollama_status = await check_ollama_status(settings["ollama_url"])
     return {
@@ -314,13 +418,19 @@ async def api_health() -> dict[str, Any]:
 
 
 @app.get("/api/settings")
-async def api_get_settings() -> dict[str, str]:
-    return db.get_settings()
+async def api_get_settings() -> dict[str, Any]:
+    return _mask_settings_dict(db.get_settings())
 
 
 @app.put("/api/settings")
-async def api_update_settings(payload: SettingsUpdate) -> dict[str, str]:
+async def api_update_settings(payload: SettingsUpdate) -> dict[str, Any]:
     updates = {k: v for k, v in payload.model_dump().items() if v is not None}
+    # Не перезаписываем сохранённые секреты пустой строкой или маской
+    for secret_key in ("api_key", "genius_token"):
+        if secret_key in updates:
+            val = str(updates[secret_key]).strip()
+            if not val or "..." in val or val == "****":
+                updates.pop(secret_key, None)
     updated = db.update_settings(updates)
     configure_audio_ducking(
         enabled=updated.get("audio_ducking") == "1",
@@ -330,7 +440,7 @@ async def api_update_settings(payload: SettingsUpdate) -> dict[str, str]:
         enabled=updated.get("discord_rpc", "1") == "1",
         client_id=updated.get("discord_client_id", ""),
     )
-    return updated
+    return _mask_settings_dict(updated)
 
 
 @app.get("/api/proxy/detect")
@@ -673,6 +783,26 @@ async def api_create_playlist_from_tracks(payload: SavePlaylistFromTracksRequest
 @app.get("/api/sync/info")
 async def api_sync_info() -> dict[str, Any]:
     return get_sync_overview()
+
+
+class ToggleLanRequest(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/sync/toggle-lan")
+async def api_sync_toggle_lan(payload: ToggleLanRequest) -> dict[str, Any]:
+    db.set_setting("lan_sync_enabled", "1" if payload.enabled else "0")
+    if _LAN_SERVER_CONTROLLER is not None:
+        _LAN_SERVER_CONTROLLER(payload.enabled)
+    return get_sync_overview()
+
+
+@app.post("/api/sync/rotate-token")
+async def api_sync_rotate_token() -> dict[str, Any]:
+    new_token = db.rotate_sync_token()
+    info = get_sync_overview()
+    info["sync_token"] = new_token
+    return info
 
 
 @app.get("/api/sync/manifest")

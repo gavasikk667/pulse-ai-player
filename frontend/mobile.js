@@ -1060,14 +1060,60 @@
   })();
 
   // --- Инкрементальная синхронизация с ПК (/api/sync/manifest) ---
+  const PC_TOKEN_KEY = "pulse_pc_token";
+  const PC_PIN_KEY = "pulse_pc_tls_pin";
+
+  function parsePairingHash() {
+    if (!window.location.hash || window.location.hash.length < 2) return;
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const tok = (params.get("token") || "").trim();
+    const pin = (params.get("pin") || "").trim().toUpperCase();
+    if (tok) localStorage.setItem(PC_TOKEN_KEY, tok);
+    if (pin && /^[0-9A-F]{64}$/.test(pin)) localStorage.setItem(PC_PIN_KEY, pin);
+    if (tok || pin) {
+      try {
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+      } catch {}
+    }
+  }
+  parsePairingHash();
+
+  function getPcAuthHeaders() {
+    const tok = (localStorage.getItem(PC_TOKEN_KEY) || "").trim();
+    return tok ? { Authorization: `Bearer ${tok}` } : {};
+  }
+
+  function applyNativeTlsPin() {
+    const pin = (localStorage.getItem(PC_PIN_KEY) || "").trim().toUpperCase();
+    if (pin && window.PulseTlsBridge && typeof window.PulseTlsBridge.setPinnedSha256 === "function") {
+      try {
+        window.PulseTlsBridge.setPinnedSha256(pin);
+      } catch {}
+    }
+  }
+  applyNativeTlsPin();
+
   document.getElementById("pc-url-input").value = state.pcUrl;
+  const pcTokInput = document.getElementById("pc-token-input");
+  const pcPinInput = document.getElementById("pc-pin-input");
+  if (pcTokInput) pcTokInput.value = localStorage.getItem(PC_TOKEN_KEY) || "";
+  if (pcPinInput) pcPinInput.value = localStorage.getItem(PC_PIN_KEY) || "";
+
   document.getElementById("btn-save-pc-url").addEventListener("click", () => {
     const v = document.getElementById("pc-url-input").value.trim().replace(/\/+$/, "");
-    if (!v) return;
-    state.pcUrl = v;
-    localStorage.setItem(PC_URL_KEY, v);
+    const tok = (pcTokInput?.value || "").trim();
+    const pin = (pcPinInput?.value || "").trim().toUpperCase();
+    if (v) {
+      state.pcUrl = v;
+      localStorage.setItem(PC_URL_KEY, v);
+    }
+    if (tok) localStorage.setItem(PC_TOKEN_KEY, tok);
+    if (pin) {
+      localStorage.setItem(PC_PIN_KEY, pin);
+      applyNativeTlsPin();
+    }
     checkPcConnection();
-    toast("Адрес ПК сохранён");
+    toast("Настройки подключения к ПК сохранены");
   });
 
   document.getElementById("btn-sync-all").addEventListener("click", async () => {
@@ -1091,7 +1137,7 @@
         try {
           await fetch(`${state.pcUrl}/api/sync/feedback`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...getPcAuthHeaders() },
             body: JSON.stringify({
               reactions: pendingFb.reactions,
               events: pendingFb.events,
@@ -1104,7 +1150,10 @@
       }
 
       progText.textContent = "Запрос манифеста с ПК...";
-      const resp = await fetch(`${state.pcUrl}/api/sync/manifest`, { cache: "no-store" });
+      const resp = await fetch(`${state.pcUrl}/api/sync/manifest`, {
+        cache: "no-store",
+        headers: getPcAuthHeaders(),
+      });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const manifest = await resp.json();
       if (manifest.reactions && typeof manifest.reactions === "object") {
@@ -1139,7 +1188,7 @@
         const isUpdated = !localTr || localTr.updated_at !== tr.updated_at;
 
         if (!hasAudioInCache) {
-          const audioResp = await fetch(`${state.pcUrl}${tr.audio_url}`);
+          const audioResp = await fetch(`${state.pcUrl}${tr.audio_url}`, { headers: getPcAuthHeaders() });
           if (audioResp.ok) {
             await mediaCache.put(tr.audio_url, audioResp);
             downloadedFiles += 1;
@@ -1147,7 +1196,7 @@
         }
         if (tr.cover_url && !hasCoverInCache) {
           try {
-            const covResp = await fetch(`${state.pcUrl}${tr.cover_url}`);
+            const covResp = await fetch(`${state.pcUrl}${tr.cover_url}`, { headers: getPcAuthHeaders() });
             if (covResp.ok) await mediaCache.put(tr.cover_url, covResp);
           } catch {}
         }

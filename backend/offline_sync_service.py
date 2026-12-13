@@ -425,10 +425,33 @@ def get_sync_overview() -> dict[str, Any]:
             }
         )
 
+    lan_sync_enabled = db.get_setting("lan_sync_enabled", "0") == "1"
+    sync_token = db.get_or_create_sync_token()
+    lan_port = int(os.environ.get("PULSE_LAN_PORT", str(port + 1)))
+    tls_pin = os.environ.get("PULSE_TLS_PIN", "")
+    if lan_sync_enabled and not tls_pin:
+        try:
+            from backend.tls_helper import ensure_lan_tls_cert
+
+            tls_pin = ensure_lan_tls_cert(lan_ip)["pin_sha256"]
+            os.environ["PULSE_TLS_PIN"] = tls_pin
+        except Exception:
+            tls_pin = ""
+
+    scheme = "https" if tls_pin else "http"
+    target_port = lan_port if tls_pin else port
+    mobile_url = f"{scheme}://{lan_ip}:{target_port}/mobile#token={sync_token}"
+    if tls_pin:
+        mobile_url += f"&pin={tls_pin}"
+
     return {
         "lan_ip": lan_ip,
-        "port": port,
-        "mobile_url": f"http://{lan_ip}:{port}/mobile",
+        "port": target_port,
+        "lan_sync_enabled": lan_sync_enabled,
+        "sync_token": sync_token,
+        "tls_enabled": bool(tls_pin),
+        "tls_pin_sha256": tls_pin,
+        "mobile_url": mobile_url,
         "playlists": enriched,
         "prepare_status": get_prepare_status(),
     }

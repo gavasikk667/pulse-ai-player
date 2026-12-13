@@ -275,15 +275,27 @@
         </div>
 
         <div class="card">
-          <h3 class="card-title">Подключение Android по Wi-Fi</h3>
+          <div class="row-between" style="margin-bottom:10px;">
+            <h3 class="card-title" style="margin:0;">Подключение Android по Wi-Fi (HTTPS + Токен)</h3>
+            <label class="checkbox-label">
+              <input id="android-lan-toggle" type="checkbox" />
+              <span>Синхронизация с телефоном (LAN)</span>
+            </label>
+          </div>
           <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
-            <img id="android-qr-img" src="/api/sync/qr" alt="QR" style="width:124px;height:124px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);flex-shrink:0;" />
-            <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:10px;">
+            <img id="android-qr-img" src="" alt="QR" style="width:124px;height:124px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);flex-shrink:0;" />
+            <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px;">
               <div class="toolbar-row">
-                <code id="android-mobile-url" class="code-box">http://...</code>
+                <code id="android-mobile-url" class="code-box">Включите синхронизацию с телефоном</code>
                 <button id="btn-copy-mobile-url" class="btn btn-primary">Копировать</button>
               </div>
-              <p class="field-hint" style="margin:0;">Отсканируйте QR-код на Android или откройте адрес в Chrome (в одной Wi-Fi сети) → меню → «Добавить на главный экран».</p>
+              <div class="toolbar-row">
+                <code id="android-sync-token" class="code-box" style="font-size:11px;">...</code>
+                <button id="btn-copy-sync-token" class="btn btn-sm">Токен</button>
+                <button id="btn-rotate-sync-token" class="btn btn-sm">Новый токен</button>
+              </div>
+              <div id="android-tls-pin" class="field-hint" style="margin:0;font-family:monospace;font-size:11px;word-break:break-all;"></div>
+              <p class="field-hint" style="margin:0;">Когда переключатель выключен, сервер слушает только 127.0.0.1. При включении открывается защищённый HTTPS-порт в локальной Wi-Fi сети с обязательным токеном.</p>
             </div>
           </div>
         </div>

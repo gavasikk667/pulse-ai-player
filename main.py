@@ -46,8 +46,22 @@ def find_free_port(preferred: int = 8765) -> int:
         return int(s.getsockname()[1])
 
 
-def start_server(host: str, port: int) -> uvicorn.Server:
-    config = uvicorn.Config(app, host=host, port=port, log_level="warning", log_config=None)
+def start_server(
+    host: str,
+    port: int,
+    *,
+    ssl_certfile: str | None = None,
+    ssl_keyfile: str | None = None,
+) -> uvicorn.Server:
+    config = uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        log_level="warning",
+        log_config=None,
+        ssl_certfile=ssl_certfile,
+        ssl_keyfile=ssl_keyfile,
+    )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -71,12 +85,47 @@ def main() -> None:
     parser.add_argument("--browser", action="store_true", help="Открыть интерфейс в браузере вместо pywebview")
     args = parser.parse_args()
 
-    bind_host = "0.0.0.0"
+    from backend import database as db
+    from backend.app import register_lan_server_controller
+    from backend.offline_sync_service import get_local_lan_ip
+    from backend.tls_helper import ensure_lan_tls_cert
+
+    db.init_db()
+    db.get_or_create_sync_token()
+
+    # Основной локальный сервер всегда слушает ТОЛЬКО 127.0.0.1
     port = find_free_port(8765)
+    lan_port = find_free_port(port + 1)
     os.environ["PULSE_PORT"] = str(port)
+    os.environ["PULSE_LAN_PORT"] = str(lan_port)
     url = f"http://127.0.0.1:{port}"
 
-    server = start_server(bind_host, port)
+    server = start_server("127.0.0.1", port)
+    lan_holder: dict[str, uvicorn.Server | None] = {"server": None}
+
+    def set_lan_sync_running(enabled: bool) -> dict[str, str | bool]:
+        if enabled:
+            if lan_holder["server"] is None:
+                lan_ip = get_local_lan_ip()
+                cert_info = ensure_lan_tls_cert(lan_ip)
+                os.environ["PULSE_TLS_PIN"] = cert_info["pin_sha256"]
+                lan_holder["server"] = start_server(
+                    "0.0.0.0",
+                    lan_port,
+                    ssl_certfile=cert_info["cert_path"],
+                    ssl_keyfile=cert_info["key_path"],
+                )
+            return {"enabled": True, "pin": os.environ.get("PULSE_TLS_PIN", "")}
+        else:
+            if lan_holder["server"] is not None:
+                lan_holder["server"].should_exit = True
+                lan_holder["server"] = None
+            return {"enabled": False, "pin": ""}
+
+    register_lan_server_controller(set_lan_sync_running)
+    if db.get_setting("lan_sync_enabled", "0") == "1":
+        set_lan_sync_running(True)
+
     wait_for_server(url)
 
     if args.browser:

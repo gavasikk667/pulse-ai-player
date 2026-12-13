@@ -3,10 +3,10 @@
   "appName": "Pulse",
   "webDir": "www",
   "server": {
-    "cleartext": true,
-    "androidScheme": "http"
+    "cleartext": false,
+    "androidScheme": "https"
   },
   "android": {
-    "allowMixedContent": true
+    "allowMixedContent": false
   }
 }
