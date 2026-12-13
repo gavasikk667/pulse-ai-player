@@ -869,7 +869,7 @@
         apiUrl: "https://api.groq.com/openai/v1",
         apiKey: "",
         apiModel: "llama-3.3-70b-versatile",
-        hubUrl: "",
+        hubUrl: "https://pulse-lyrics-hub.lyrics-hub-cloudflare.workers.dev",
       };
       return { ...def, ...readJsonLS(API_CFG_KEY, {}) };
     }

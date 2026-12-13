@@ -24,7 +24,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "ducking_apps": "Discord.exe,TeamSpeak3.exe,ts3client_win64.exe,Telegram.exe",
     "discord_rpc": "1",
     "discord_client_id": "",
-    "community_hub_url": "",
+    "community_hub_url": "https://pulse-lyrics-hub.lyrics-hub-cloudflare.workers.dev",
     "community_share": "0",
     "ai_provider": "ollama",
     "api_base_url": "https://api.groq.com/openai/v1",
