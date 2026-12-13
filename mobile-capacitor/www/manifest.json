@@ -1,0 +1,11 @@
+{
+  "name": "Pulse AI Player",
+  "short_name": "Pulse AI",
+  "description": "Офлайн музыкальный плеер с синхронизацией с ПК и караоке",
+  "start_url": "/mobile",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "orientation": "portrait"
+}

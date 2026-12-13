@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pulse</title>
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+
+  <div class="app-body">
+    <!-- Боковая панель -->
+    <aside class="sidebar">
+      <div class="brand-header">
+        <div class="brand-wordmark">Pulse</div>
+      </div>
+
+      <nav class="nav-list">
+        <button data-tab="wave" class="nav-btn">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M2 12h3l2-6 4 12 3-8 2 4h6"/></svg>
+          <span class="nav-label">Моя волна</span>
+        </button>
+
+        <button data-tab="search" class="nav-btn">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <span class="nav-label">Поиск</span>
+        </button>
+
+        <button data-tab="ai" class="nav-btn">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v3"/><path d="M12 18v3"/><path d="M3 12h3"/><path d="M18 12h3"/><path d="m5.6 5.6 2.1 2.1"/><path d="m16.3 16.3 2.1 2.1"/><path d="m5.6 18.4 2.1-2.1"/><path d="m16.3 7.7 2.1-2.1"/></svg>
+          <span class="nav-label">ИИ-Диджей</span>
+        </button>
+
+        <button data-tab="queue" class="nav-btn">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M3 12h12"/><path d="M3 18h12"/><path d="m18 14 4 2.5-4 2.5v-5Z"/></svg>
+          <span class="nav-label">Очередь</span>
+          <span id="sidebar-queue-count" class="nav-count">0</span>
+        </button>
+
+        <button data-tab="playlists" class="nav-btn">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M21 15V6"/><circle cx="18.5" cy="15.5" r="2.5"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>
+          <span class="nav-label">Плейлисты</span>
+        </button>
+
+        <button data-tab="android" class="nav-btn">
+          <svg class="icon" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
+          <span class="nav-label">Android / Wi-Fi</span>
+        </button>
+
+        <button data-tab="stats" class="nav-btn">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+          <span class="nav-label">Итоги</span>
+        </button>
+
+        <button data-tab="settings" class="nav-btn">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span class="nav-label">Настройки</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-divider"></div>
+
+      <div class="sidebar-section-head">
+        <span>Библиотека</span>
+        <button id="btn-quick-new-playlist" title="Создать плейлист" class="icon-btn">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+      <div id="sidebar-playlists" class="sidebar-playlists"></div>
+
+      <div class="ollama-footer">
+        <div class="ollama-row">
+          <span id="ollama-dot" class="status-dot"></span>
+          <span id="ollama-status-text">Проверка Ollama...</span>
+        </div>
+        <div id="ollama-active-model" class="ollama-model"></div>
+      </div>
+    </aside>
+
+    <!-- Контент -->
+    <main class="main-content">
+
+      <!-- МОЯ ВОЛНА -->
+      <section id="tab-wave" class="tab-panel">
+        <div class="section-header">
+          <h2 class="section-title">Моя волна</h2>
+          <div id="wave-status-text" class="section-meta">Персональный поток</div>
+        </div>
+
+        <div class="wave-hero">
+          <div id="wave-ring-wrap" class="wave-ring-wrap">
+            <div class="wave-ring wave-ring-1"></div>
+            <div class="wave-ring wave-ring-2"></div>
+            <button id="btn-wave-toggle" class="wave-main-btn">
+              <svg id="wave-btn-icon" class="icon icon-fill" viewBox="0 0 24 24" style="margin-left:2px;"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span id="wave-btn-label">Моя волна</span>
+            </button>
+          </div>
+
+          <div id="wave-taste-hint" class="wave-subtitle">
+            Подбирает бесконечный поток по вашим лайкам, плейлистам и прослушиваниям
+          </div>
+
+          <canvas id="wave-visualizer" class="wave-visualizer" width="380" height="36"></canvas>
+
+          <div class="wave-mood-row" id="wave-mood-row">
+            <button data-mood="any" class="wave-mood-btn is-active">Любое</button>
+            <button data-mood="energetic" class="wave-mood-btn">Качающее</button>
+            <button data-mood="chill" class="wave-mood-btn">Спокойное</button>
+            <button data-mood="night" class="wave-mood-btn">Ночной вайб</button>
+            <button data-mood="phonk_remix" class="wave-mood-btn">Ремиксы / Фонк</button>
+          </div>
+
+          <div class="wave-offline-bar">
+            <span class="field-hint">Офлайн-пул для прогулки синхронизируется на Android как «My Wave Offline»</span>
+            <button id="btn-wave-prepare-offline" class="btn btn-sm">Заготовить Волну для прогулки (20 треков)</button>
+          </div>
+
+          <div id="wave-prep-box" class="hidden" style="width:100%;">
+            <div id="wave-prep-text" class="field-hint" style="margin-bottom:6px;color:var(--text);">Генерация пула...</div>
+            <div class="progress-bar-bg"><div id="wave-prep-bar" class="progress-bar-fill"></div></div>
+          </div>
+        </div>
+
+        <div id="wave-results" class="track-list">
+          <div class="empty-state">Нажмите «Моя волна», чтобы запустить бесконечный поток под ваши вкусы.</div>
+        </div>
+      </section>
+
+      <!-- ПОИСК -->
+      <section id="tab-search" class="tab-panel hidden">
+        <div class="section-header">
+          <h2 class="section-title">Поиск</h2>
+        </div>
+
+        <div class="toolbar-row">
+          <div class="search-wrap">
+            <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input id="search-input" type="text" placeholder="Исполнитель, трек или альбом" class="input" />
+          </div>
+
+          <div class="segmented">
+            <button data-source="youtube" class="source-btn seg-btn">YouTube</button>
+            <button data-source="soundcloud" class="source-btn seg-btn">SoundCloud</button>
+            <button data-source="all" class="source-btn seg-btn">Все</button>
+          </div>
+
+          <button id="btn-search" class="btn btn-primary">Найти</button>
+        </div>
+
+        <div id="search-loading" class="hidden loading-state">
+          <svg class="icon spin-icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+          <span>Поиск треков...</span>
+        </div>
+
+        <div id="search-results" class="track-list">
+          <div class="empty-state">Введите запрос для поиска треков.</div>
+        </div>
+        <div id="search-load-more-wrap" class="hidden" style="display:flex;justify-content:center;padding:12px 0;">
+          <button id="btn-search-load-more" class="btn">Загрузить ещё</button>
+        </div>
+      </section>
+
+      <!-- ИИ-ДИДЖЕЙ -->
+      <section id="tab-ai" class="tab-panel hidden">
+        <div class="section-header">
+          <h2 class="section-title">ИИ-Диджей</h2>
+          <div class="segmented">
+            <button id="btn-mode-quality" class="seg-btn">Качество · 8B</button>
+            <button id="btn-mode-fast" class="seg-btn">Быстрый · 4B</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <textarea
+            id="ai-prompt"
+            rows="3"
+            placeholder="Жанр, настроение или исполнитель и трек"
+            class="textarea"
+          ></textarea>
+
+          <div class="preset-row">
+            <button class="ai-preset preset-btn">10 треков агрессивного фонка для игры</button>
+            <button class="ai-preset preset-btn">Спокойный lo-fi для работы</button>
+            <button class="ai-preset preset-btn">Synthwave 80-х</button>
+            <button class="ai-preset preset-btn">Тёмный техно-сет</button>
+          </div>
+
+          <div class="row-between">
+            <div class="inline-group">
+              <label class="inline-group">
+                <span>Источник</span>
+                <select id="ai-source" class="select" style="width:auto;padding:5px 8px;">
+                  <option value="youtube">YouTube</option>
+                  <option value="soundcloud">SoundCloud</option>
+                  <option value="all">Все</option>
+                </select>
+              </label>
+              <label class="checkbox-label">
+                <input id="ai-autoplay" type="checkbox" checked />
+                <span>Автозапуск</span>
+              </label>
+            </div>
+
+            <button id="btn-ai-generate" class="btn btn-primary">Подобрать треки</button>
+          </div>
+        </div>
+
+        <div id="ai-loading" class="hidden loading-state">
+          <svg class="icon spin-icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+          <span>Подбор треков...</span>
+        </div>
+
+        <div id="ai-warning" class="hidden notice-bar"></div>
+        <div id="ai-save-bar" class="hidden notice-bar">
+          <span>Сохранить подборку как плейлист для офлайн-синхронизации</span>
+          <button id="btn-save-ai-playlist" class="btn btn-sm btn-primary">Сохранить плейлист</button>
+        </div>
+        <div id="ai-results" class="track-list"></div>
+        <div id="ai-load-more-wrap" class="hidden" style="display:flex;justify-content:center;padding:12px 0;">
+          <button id="btn-ai-load-more" class="btn">Загрузить ещё</button>
+        </div>
+      </section>
+
+      <!-- ОЧЕРЕДЬ -->
+      <section id="tab-queue" class="tab-panel hidden">
+        <div class="section-header">
+          <h2 class="section-title">Очередь</h2>
+          <div class="toolbar-row">
+            <button id="btn-save-queue-playlist" class="btn btn-sm">Сохранить плейлист</button>
+            <button id="btn-clear-queue" class="btn btn-sm">Очистить</button>
+          </div>
+        </div>
+        <div id="queue-list" class="track-list"></div>
+      </section>
+
+      <!-- ПЛЕЙЛИСТЫ -->
+      <section id="tab-playlists" class="tab-panel hidden">
+        <div class="section-header">
+          <div>
+            <h2 id="playlist-view-title" class="section-title">Плейлисты</h2>
+            <p id="playlist-view-subtitle" class="section-sub"></p>
+          </div>
+          <div class="toolbar-row">
+            <button id="btn-play-playlist" class="hidden btn btn-sm btn-primary">
+              <svg class="icon icon-sm icon-fill" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Воспроизвести</span>
+            </button>
+            <button id="btn-delete-playlist" class="hidden btn btn-sm">Удалить</button>
+          </div>
+        </div>
+
+        <div class="toolbar-row">
+          <input id="new-playlist-name" type="text" placeholder="Название нового плейлиста" class="input" style="flex:1;" />
+          <button id="btn-create-playlist" class="btn">Создать</button>
+        </div>
+
+        <div class="toolbar-row">
+          <input id="import-playlist-url" type="text" placeholder="Ссылка на плейлист YouTube или SoundCloud" class="input" style="flex:1;" />
+          <button id="btn-import-playlist" class="btn btn-primary">Импорт по ссылке</button>
+        </div>
+
+        <div id="playlist-tracks" class="track-list"></div>
+      </section>
+
+      <!-- ANDROID / WI-FI -->
+      <section id="tab-android" class="tab-panel narrow hidden">
+        <div class="section-header">
+          <h2 class="section-title">Android / Wi-Fi</h2>
+          <button id="btn-refresh-sync" class="btn btn-sm">Обновить</button>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Подключение Android по Wi-Fi</h3>
+          <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+            <img id="android-qr-img" src="/api/sync/qr" alt="QR" style="width:124px;height:124px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);flex-shrink:0;" />
+            <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:10px;">
+              <div class="toolbar-row">
+                <code id="android-mobile-url" class="code-box">http://...</code>
+                <button id="btn-copy-mobile-url" class="btn btn-primary">Копировать</button>
+              </div>
+              <p class="field-hint" style="margin:0;">Отсканируйте QR-код на Android или откройте адрес в Chrome (в одной Wi-Fi сети) → меню → «Добавить на главный экран».</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="pc-prep-progress" class="hidden card card-compact">
+          <div id="pc-prep-text" class="section-sub">Подготовка треков...</div>
+          <div class="progress-track">
+            <div id="pc-prep-bar" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <div class="card-title">Плейлисты</div>
+        <div id="android-playlists-list" class="track-list" style="gap:8px;"></div>
+      </section>
+
+      <!-- ИТОГИ / ТВОЙ ВАЙБ -->
+      <section id="tab-stats" class="tab-panel hidden">
+        <div class="section-header">
+          <h2 class="section-title">Твой вайб · Итоги</h2>
+          <div class="toolbar-row">
+            <button id="btn-stats-make-playlist" class="btn btn-sm btn-primary">Собрать плейлист из моих хитов</button>
+            <button id="btn-stats-refresh" class="btn btn-sm">Обновить</button>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div id="stat-minutes" class="stat-value">0</div>
+            <div class="stat-label">Минут прослушано</div>
+          </div>
+          <div class="stat-card">
+            <div id="stat-plays" class="stat-value">0</div>
+            <div class="stat-label">Прослушиваний</div>
+          </div>
+          <div class="stat-card">
+            <div id="stat-likes" class="stat-value">0</div>
+            <div class="stat-label">Лайков</div>
+          </div>
+          <div class="stat-card">
+            <div id="stat-pl-tracks" class="stat-value">0</div>
+            <div class="stat-label">Треков в библиотеке</div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-title">Топ исполнителей</div>
+          <div id="stat-top-artists" class="preset-row"></div>
+        </div>
+
+        <div class="card-title" style="margin-bottom:8px;">Твои главные хиты</div>
+        <div id="stat-top-tracks" class="track-list"></div>
+      </section>
+
+      <!-- НАСТРОЙКИ -->
+      <section id="tab-settings" class="tab-panel narrow hidden">
+        <div class="section-header">
+          <h2 class="section-title">Настройки</h2>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <div>
+              <h3 class="card-title">Язык интерфейса</h3>
+              <div id="lang-system-hint" class="field-hint">Системный язык: RU</div>
+            </div>
+            <div class="segmented" id="lang-switcher">
+              <button type="button" data-lang-mode="auto" class="seg-btn is-active">Авто (Система)</button>
+              <button type="button" data-lang-mode="ru" class="seg-btn">Русский</button>
+              <button type="button" data-lang-mode="en" class="seg-btn">English</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <h3 class="card-title">ИИ-модель (Локальная Ollama или Облачный API)</h3>
+            <div class="segmented" id="ai-provider-seg">
+              <button type="button" data-provider="ollama" class="seg-btn is-active">Ollama (ПК)</button>
+              <button type="button" data-provider="openai_compat" class="seg-btn">Облачный API</button>
+            </div>
+          </div>
+
+          <div id="settings-ollama-box" style="display:flex;flex-direction:column;gap:10px;">
+            <div>
+              <label class="field-label">URL сервера Ollama</label>
+              <input id="set-ollama-url" type="text" placeholder="http://localhost:11434" class="input" />
+            </div>
+            <div>
+              <div class="row-between" style="margin-bottom:4px;">
+                <label class="field-label" style="margin:0;">Установленная модель Ollama</label>
+                <button id="btn-refresh-ollama-models" type="button" class="btn btn-xs">Обновить список</button>
+              </div>
+              <select id="set-model-select" class="select">
+                <option value="qwen3-vl:8b-instruct">qwen3-vl:8b-instruct (по умолчанию)</option>
+                <option value="qwen3-vl:4b-instruct">qwen3-vl:4b-instruct (быстрый режим)</option>
+                <option value="__custom__">Другая модель...</option>
+              </select>
+            </div>
+            <div id="custom-model-wrap" class="hidden">
+              <label class="field-label">Имя модели вручную</label>
+              <input id="set-custom-model" type="text" placeholder="qwen3:8b, llama3.2, gemma3:4b..." class="input" />
+            </div>
+            <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:6px;">
+              <label class="field-label" style="margin:0;">Скачать любую модель прямо в Ollama</label>
+              <div class="toolbar-row">
+                <input id="ollama-pull-input" type="text" placeholder="Например: qwen3:8b, llama3.2, mistral" class="input" style="flex:1;" />
+                <button id="btn-ollama-pull" type="button" class="btn">Скачать</button>
+              </div>
+              <div id="ollama-pull-progress" class="hidden">
+                <div id="ollama-pull-text" class="field-hint" style="color:var(--text);margin-bottom:4px;">Подготовка...</div>
+                <div class="progress-track"><div id="ollama-pull-bar" class="progress-fill"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="settings-api-box" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+            <div class="preset-row" id="api-provider-presets">
+              <button type="button" class="preset-btn" data-url="https://api.groq.com/openai/v1" data-model="llama-3.3-70b-versatile">Groq (бесплатно)</button>
+              <button type="button" class="preset-btn" data-url="https://openrouter.ai/api/v1" data-model="google/gemini-2.0-flash-exp:free">OpenRouter</button>
+              <button type="button" class="preset-btn" data-url="https://generativelanguage.googleapis.com/v1beta/openai" data-model="gemini-2.5-flash">Gemini API</button>
+              <button type="button" class="preset-btn" data-url="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+              <button type="button" class="preset-btn" data-url="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+            </div>
+            <div>
+              <label class="field-label">API Base URL (OpenAI-совместимый)</label>
+              <input id="set-api-base-url" type="text" placeholder="https://api.groq.com/openai/v1" class="input" />
+            </div>
+            <div>
+              <label class="field-label">API Key</label>
+              <input id="set-api-key" type="password" placeholder="gsk_... / sk-... / AIza..." class="input" />
+            </div>
+            <div>
+              <label class="field-label">Имя модели API</label>
+              <input id="set-api-model" type="text" placeholder="llama-3.3-70b-versatile" class="input" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <h3 class="card-title">Сеть и прокси</h3>
+            <button id="btn-detect-proxy" class="btn btn-xs">Найти локальный прокси</button>
+          </div>
+          <div>
+            <label class="field-label">HTTP / SOCKS5 прокси</label>
+            <input id="set-proxy" type="text" placeholder="socks5://127.0.0.1:1080" class="input" />
+          </div>
+          <div id="detected-proxies" class="hidden preset-row"></div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Звук и воспроизведение</h3>
+          <div>
+            <div class="row-between" style="margin-bottom:6px;">
+              <label class="field-label" style="margin:0;">Плавное сведение треков (Crossfade)</label>
+              <span id="set-crossfade-val" class="hotkey-kbd">3.0 с</span>
+            </div>
+            <input id="set-crossfade" type="range" min="0" max="8" step="0.5" value="3" style="width:100%;accent-color:var(--accent);" />
+            <div class="field-hint">0 с — выключено. При 1–8 с следующий трек плавно накладывается без пауз.</div>
+          </div>
+          <label class="checkbox-label" style="margin-top:4px;">
+            <input id="set-normalize" type="checkbox" checked />
+            <span>Автовыравнивание громкости (Loudness Normalization)</span>
+          </label>
+          <div style="margin-top:4px;">
+            <label class="field-label">Стиль переходов в караоке</label>
+            <select id="set-karaoke-style" class="select">
+              <option value="smooth">Плавный (по умолчанию)</option>
+              <option value="apple">Кинематографичный (размытие неактивных)</option>
+              <option value="slide">Сдвиг с полоской-акцентом</option>
+              <option value="instant">Мгновенный (без анимации)</option>
+            </select>
+          </div>
+          <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px;display:flex;flex-direction:column;gap:8px;">
+            <label class="checkbox-label">
+              <input id="set-ducking" type="checkbox" />
+              <span>Приглушать музыку, когда говорят в Discord / играх</span>
+            </label>
+            <div>
+              <label class="field-label">Процессы для отслеживания голоса (через запятую)</label>
+              <input id="set-ducking-apps" type="text" placeholder="Discord.exe,TeamSpeak3.exe,Telegram.exe" class="input" />
+            </div>
+            <label class="checkbox-label" style="margin-top:4px;">
+              <input id="set-discord-rpc" type="checkbox" checked />
+              <span>Показывать текущий трек в Discord Rich Presence</span>
+            </label>
+            <div>
+              <label class="field-label">Discord Application Client ID (создайте «Pulse» на discord.com/developers)</label>
+              <input id="set-discord-client-id" type="text" placeholder="Например: 1234567890123456789" class="input" />
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px;">
+            <div class="field-label" style="margin-bottom:6px;">Глобальные горячие клавиши Windows (работают в играх)</div>
+            <div class="hotkey-grid">
+              <span>Пауза / Воспроизведение</span><span class="hotkey-kbd">Ctrl + Alt + Space</span>
+              <span>Следующий трек</span><span class="hotkey-kbd">Ctrl + Alt + Right</span>
+              <span>Предыдущий трек</span><span class="hotkey-kbd">Ctrl + Alt + Left</span>
+              <span>Лайкнуть текущий трек</span><span class="hotkey-kbd">Ctrl + Alt + L</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <h3 class="card-title">Genius и Community Lyrics Hub</h3>
+            <button id="btn-settings-refresh-lyrics" class="btn btn-xs">Обновить текст</button>
+          </div>
+          <div>
+            <label class="field-label">Genius API Token (опционально)</label>
+            <input id="set-genius-token" type="password" placeholder="Публичный поиск, если не указан" class="input" />
+          </div>
+          <div>
+            <label class="field-label">Pulse Community Lyrics Hub URL (общая база караоке)</label>
+            <input id="set-hub-url" type="text" placeholder="Например: http://127.0.0.1:8790 или https://hub.example.com" class="input" />
+          </div>
+          <label class="checkbox-label">
+            <input id="set-hub-share" type="checkbox" checked />
+            <span>Автоматически делиться моим ИИ-караоке с сообществом (только JSON таймкодов)</span>
+          </label>
+          <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px;display:flex;flex-direction:column;gap:8px;">
+            <div class="row-between">
+              <span class="field-label" style="margin:0;">Локальное ИИ-караоке на ПК (PyTorch CUDA ~2.5 ГБ + Whisper ~500 МБ)</span>
+              <span id="gpu-karaoke-badge" class="hotkey-kbd">Проверка...</span>
+            </div>
+            <div class="field-hint">
+              Нужно, если вы хотите сами генерировать точные таймкоды караоке для редких ремиксов, sped up и андеграунд-треков, которых нет в общей базе, и делиться ими с другими пользователями.
+            </div>
+            <div>
+              <button id="btn-install-gpu-karaoke" type="button" class="btn btn-sm">Установить PyTorch CUDA + Whisper</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar-row">
+          <button id="btn-save-settings" class="btn btn-primary">Сохранить</button>
+          <button id="btn-check-ollama" class="btn">Проверить Ollama</button>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Правая панель текста песни -->
+    <aside id="lyrics-panel" class="lyrics-panel hidden">
+      <div class="lyrics-head">
+        <div class="lyrics-head-info">
+          <div id="lyrics-mode-badge" class="lyrics-badge">Текст песни</div>
+          <div id="lyrics-track-title" class="lyrics-track-title">Трек не выбран</div>
+          <div id="lyrics-track-artist" class="lyrics-track-artist"></div>
+        </div>
+        <div class="toolbar-row">
+          <button id="btn-lyrics-quote" title="Сохранить карточку цитаты (PNG)" class="icon-btn">
+            <svg class="icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+          </button>
+          <button id="btn-lyrics-translate" title="Перевести текст на русский (Ollama)" class="icon-btn">
+            <svg class="icon" viewBox="0 0 24 24"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+          </button>
+          <button id="btn-lyrics-refresh" title="Обновить текст" class="icon-btn">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button id="btn-lyrics-close" title="Закрыть" class="icon-btn">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="lyrics-controls">
+        <div class="toolbar-row">
+          <input id="lyrics-query-input" type="text" placeholder="Исполнитель - Трек" class="input" style="flex:1;padding:5px 8px;font-size:12px;" />
+          <button id="btn-lyrics-search" class="btn btn-xs">Найти</button>
+        </div>
+        <div id="lyrics-offset-bar" class="hidden lyrics-offset-row" style="flex-wrap:wrap;gap:6px;">
+          <span title="Кликните правой кнопкой мыши по текущей строчке, чтобы мгновенно подстроить караоке">Тайминг (ПКМ по строке)</span>
+          <div class="lyrics-offset-btns">
+            <button id="btn-offset-minus" class="btn btn-xs">-0.5с</button>
+            <span id="lyrics-offset-val" class="offset-val">0.0с</span>
+            <button id="btn-offset-plus" class="btn btn-xs">+0.5с</button>
+            <button id="btn-offset-reset" class="icon-btn" title="Сбросить сдвиг">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            </button>
+            <button id="btn-lyrics-resync-ai" class="btn btn-xs" title="Пересчитать таймкоды через ИИ заново">Пересчитать ИИ</button>
+            <button id="btn-hub-vote-up" class="icon-btn" title="Тайминг точный (подтвердить в Hub)">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
+            </button>
+            <button id="btn-hub-vote-down" class="icon-btn" title="Тайминг сбит (сообщить в Hub)">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="lyrics-scroll-area" class="lyrics-scroll">
+        <div id="lyrics-loading" class="hidden loading-state">
+          <svg class="icon spin-icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+          <span id="lyrics-loading-text">Поиск текста...</span>
+          <div id="lyrics-progress-wrap" class="hidden" style="width:100%;max-width:260px;">
+            <div class="progress-track">
+              <div id="lyrics-progress-bar" class="progress-fill"></div>
+            </div>
+            <div id="lyrics-progress-detail" class="progress-meta">0%</div>
+          </div>
+        </div>
+
+        <div id="lyrics-empty" class="loading-state">
+          <div id="lyrics-empty-text">Включите трек для отображения текста.</div>
+          <button id="btn-lyrics-ai-sync-empty" class="hidden btn btn-sm btn-primary">ИИ-синхронизация (Караоке)</button>
+        </div>
+
+        <div id="lyrics-content" class="hidden">
+          <div id="lyrics-plain-note" class="hidden card card-compact" style="margin-bottom:12px;">
+            <div class="section-sub">Обычный текст (таймкоды не найдены)</div>
+            <button id="btn-lyrics-ai-sync" class="btn btn-sm btn-primary">ИИ-караоке (синхронизировать)</button>
+          </div>
+          <div id="lyrics-lines" class="hidden lyrics-lines"></div>
+          <pre id="lyrics-text" class="hidden lyrics-plain"></pre>
+          <div id="lyrics-meta" class="lyrics-meta"></div>
+        </div>
+      </div>
+
+      <button id="btn-lyrics-sync-resume" class="hidden btn btn-sm btn-primary lyrics-resume-btn">
+        К текущей строке
+      </button>
+    </aside>
+  </div>
+
+  <!-- Нижняя панель плеера -->
+  <footer class="player-bar">
+    <div class="player-now">
+      <img id="player-cover" src="" alt="" class="player-cover hidden" />
+      <div id="player-cover-placeholder" class="player-cover-placeholder">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      </div>
+      <div class="player-meta">
+        <div id="player-title" class="player-title">Нет активного трека</div>
+        <div id="player-artist" class="player-artist"></div>
+      </div>
+      <button id="btn-player-like" title="Нравится" class="icon-btn" disabled>
+        <svg class="icon" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+      </button>
+      <button id="btn-player-dislike" title="Не рекомендовать" class="icon-btn" disabled>
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>
+      </button>
+      <button id="btn-player-save" title="В плейлист" class="icon-btn" disabled>
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button id="btn-player-download" title="Скачать MP3" class="icon-btn" disabled>
+        <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+      </button>
+    </div>
+
+    <div class="player-center">
+      <div class="player-controls">
+        <button id="btn-shuffle" title="Перемешивание" class="icon-btn">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="m18 2 4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="m18 14 4 4-4 4"/></svg>
+        </button>
+        <button id="btn-prev" title="Предыдущий трек" class="icon-btn">
+          <svg class="icon" viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg>
+        </button>
+        <button id="btn-play-pause" title="Воспроизвести / Пауза" class="play-btn">
+          <svg class="icon icon-fill" viewBox="0 0 24 24" style="margin-left:2px;"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        </button>
+        <button id="btn-next" title="Следующий трек" class="icon-btn">
+          <svg class="icon" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
+        </button>
+        <button id="btn-repeat" title="Повтор: выкл" class="icon-btn repeat-btn">
+          <svg class="icon" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+          <span id="repeat-one-badge" class="repeat-one hidden">1</span>
+        </button>
+      </div>
+
+      <div class="seek-row">
+        <span id="time-current" class="time-label right">0:00</span>
+        <div class="slider-box">
+          <div class="slider-track"><div id="seek-fill" class="slider-fill"></div></div>
+          <input id="seek-bar" type="range" min="0" max="100" value="0" step="0.1" class="slider-input" />
+        </div>
+        <span id="time-total" class="time-label">0:00</span>
+      </div>
+    </div>
+
+    <div class="player-right">
+      <button id="btn-auto-radio" title="Auto-Radio: продолжать похожими треками" class="icon-btn is-active">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
+      </button>
+      <button id="btn-zen-mode" title="Полноэкранный Zen / Караоке (F)" class="icon-btn">
+        <svg class="icon" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
+      </button>
+      <button id="btn-mini-mode" title="Мини-плеер поверх окон" class="icon-btn">
+        <svg class="icon" viewBox="0 0 24 24"><rect width="18" height="14" x="3" y="5" rx="2"/><rect width="7" height="5" x="12" y="11" rx="1"/></svg>
+      </button>
+      <button id="btn-sleep-timer" title="Таймер сна (15 / 30 / 60 мин)" class="icon-btn">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        <span id="sleep-timer-label" class="sleep-badge hidden"></span>
+      </button>
+      <button id="btn-player-eq" title="Эквалайзер" class="icon-btn">
+        <svg class="icon" viewBox="0 0 24 24"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg>
+      </button>
+      <button id="btn-player-lyrics" title="Текст песни" class="icon-btn">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+      </button>
+      <button id="btn-mute" title="Без звука" class="icon-btn">
+        <svg class="icon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+      </button>
+      <div class="slider-box volume">
+        <div class="slider-track"><div id="volume-fill" class="slider-fill" style="width:80%;"></div></div>
+        <input id="volume-bar" type="range" min="0" max="1" step="0.01" value="0.8" class="slider-input" />
+      </div>
+    </div>
+  </footer>
+
+  <!-- Модальное окно выбора плейлиста -->
+  <div id="playlist-modal" class="modal-overlay hidden">
+    <div class="modal-box">
+      <div class="row-between">
+        <span style="font-size:14px;font-weight:600;">Добавить в плейлист</span>
+        <button id="btn-close-modal" class="icon-btn">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="modal-playlist-list" class="modal-list"></div>
+    </div>
+  </div>
+
+  <!-- Панель 5-полосного эквалайзера -->
+  <div id="eq-popover" class="eq-popover hidden">
+    <div class="row-between">
+      <span style="font-size:14px;font-weight:600;">Эквалайзер</span>
+      <button id="btn-close-eq" class="icon-btn">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="eq-presets" id="eq-presets">
+      <button data-preset="flat" class="eq-preset-btn">Flat</button>
+      <button data-preset="bass" class="eq-preset-btn">Bass Boost</button>
+      <button data-preset="vocal" class="eq-preset-btn">Vocal</button>
+    </div>
+    <div class="eq-bands" id="eq-bands"></div>
+    <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:10px;">
+      <div>
+        <div class="row-between" style="margin-bottom:4px;">
+          <span class="field-label" style="margin:0;">Скорость (Slowed / Speed Up)</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span id="eq-speed-val" class="hotkey-kbd">1.00x</span>
+            <button id="btn-eq-speed-reset" class="btn btn-xs">1.0x</button>
+          </div>
+        </div>
+        <input id="eq-speed" type="range" min="0.80" max="1.25" step="0.05" value="1.00" style="width:100%;accent-color:var(--accent);" />
+      </div>
+      <div>
+        <div class="row-between" style="margin-bottom:4px;">
+          <span class="field-label" style="margin:0;">Reverb / Эхо</span>
+          <span id="eq-reverb-val" class="hotkey-kbd">0%</span>
+        </div>
+        <input id="eq-reverb" type="range" min="0" max="100" step="1" value="0" style="width:100%;accent-color:var(--accent);" />
+      </div>
+      <label class="checkbox-label" style="padding-top:4px;border-top:1px solid var(--border);">
+        <input id="eq-vocal-remover" type="checkbox" />
+        <span>Режим «Минус / Караоке» (убрать вокал)</span>
+      </label>
+    </div>
+  </div>
+
+  <!-- Полноэкранный Zen / Karaoke режим -->
+  <div id="zen-overlay" class="zen-overlay hidden">
+    <button id="btn-zen-close" title="Закрыть (Esc)" class="icon-btn zen-close-btn">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+    <div class="zen-left">
+      <img id="zen-cover" class="zen-cover" src="" alt="" />
+      <div class="zen-meta">
+        <div id="zen-title" class="zen-title">Нет активного трека</div>
+        <div id="zen-artist" class="zen-artist"></div>
+      </div>
+      <canvas id="zen-visualizer" class="zen-viz" width="280" height="40"></canvas>
+      <div class="player-controls">
+        <button id="zen-prev" class="icon-btn"><svg class="icon" viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg></button>
+        <button id="zen-play" class="play-btn"><svg class="icon icon-fill" viewBox="0 0 24 24" style="margin-left:2px;"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>
+        <button id="zen-next" class="icon-btn"><svg class="icon" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg></button>
+      </div>
+    </div>
+    <div id="zen-scroll" class="zen-right">
+      <div id="zen-lyrics" class="zen-lyrics lyrics-lines"></div>
+    </div>
+  </div>
+
+  <!-- Command Palette (Ctrl + K) -->
+  <div id="cmd-overlay" class="cmd-overlay hidden">
+    <div class="cmd-box">
+      <input id="cmd-input" type="text" class="cmd-input" placeholder="Поиск треков, плейлистов или команд (Ctrl+K)..." />
+      <div id="cmd-list" class="cmd-list"></div>
+    </div>
+  </div>
+
+  <!-- Модальное окно первого запуска: обнаружение видеокарты и установка CUDA + Whisper -->
+  <div id="gpu-onboarding-modal" class="modal-overlay hidden">
+    <div class="modal-box" style="max-width:440px;gap:12px;">
+      <div class="row-between">
+        <span id="gpu-modal-title" style="font-size:15px;font-weight:600;">Обнаружена видеокарта</span>
+        <button id="btn-gpu-modal-close" class="icon-btn" title="Закрыть">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div style="padding:10px 12px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <span id="gpu-modal-name" style="font-size:13px;font-weight:500;color:var(--text);">GPU</span>
+        <span id="gpu-modal-vram" class="hotkey-kbd"></span>
+      </div>
+      <div id="gpu-modal-desc" class="field-hint" style="font-size:13px;line-height:1.5;color:var(--text-muted);margin:0;"></div>
+      <div class="toolbar-row" style="justify-content:flex-end;margin-top:4px;">
+        <button id="btn-gpu-modal-later" type="button" class="btn">Позже</button>
+        <button id="btn-gpu-modal-action" type="button" class="btn btn-primary">Установить CUDA + Whisper</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Уведомления -->
+  <div id="toast-container" class="toast-stack"></div>
+
+  <script src="/static/i18n.js"></script>
+  <script src="/static/audio_engine.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

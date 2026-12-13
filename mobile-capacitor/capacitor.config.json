@@ -1,0 +1,12 @@
+{
+  "appId": "com.pulseai.player",
+  "appName": "Pulse",
+  "webDir": "www",
+  "server": {
+    "cleartext": true,
+    "androidScheme": "http"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

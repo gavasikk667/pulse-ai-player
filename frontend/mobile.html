@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0b0b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>Pulse — Offline</title>
+  <style>
+    :root {
+      --bg: #0b0b0b;
+      --surface: #141414;
+      --surface-2: #1c1c1c;
+      --surface-hover: #242424;
+      --border: #2a2a2a;
+      --text: #ececec;
+      --text-muted: #8a8a8a;
+      --accent: #e5e5e5;
+      --accent-contrast: #0b0b0b;
+      --r-sm: 4px;
+      --r-md: 6px;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: "Manrope", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: none;
+      font-size: 13px;
+      padding-top: env(safe-area-inset-top, 0px);
+    }
+    .icon {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+      flex-shrink: 0;
+      display: block;
+    }
+    .icon-sm { width: 15px; height: 15px; }
+    .icon-fill { fill: currentColor; stroke: none; }
+    header {
+      padding: 12px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .brand { font-weight: 600; font-size: 16px; letter-spacing: -0.02em; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 11px; color: var(--text-muted);
+    }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+    .dot.on { background: var(--accent); }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .tab-btn {
+      padding: 10px 4px; border: none; border-bottom: 2px solid transparent;
+      background: transparent; color: var(--text-muted); font-size: 12px; font-weight: 500;
+      cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .tab-btn.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+    main { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 12px 12px 24px; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .card {
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: var(--r-md); padding: 12px; margin-bottom: 10px;
+      overflow: hidden;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+    .title { font-size: 13px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hint-text {
+      font-size: 11px; color: var(--text-muted); line-height: 1.4;
+      text-align: center; white-space: normal; word-break: break-word; max-width: 100%;
+    }
+    .input {
+      width: 100%; background: var(--bg); border: 1px solid var(--border);
+      border-radius: var(--r-sm); color: var(--text); padding: 8px 10px; font-size: 13px; outline: none;
+    }
+    .input:focus { border-color: var(--accent); }
+    .btn {
+      padding: 7px 12px; border-radius: var(--r-sm); border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+    .btn:disabled { opacity: 0.4; }
+    .track {
+      display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 6px;
+      border-bottom: 1px solid var(--border); cursor: pointer; min-width: 0;
+    }
+    .track.playing { background: var(--surface-2); border-radius: var(--r-sm); }
+    .cover-wrap {
+      width: 40px; height: 40px; border-radius: 3px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      flex-shrink: 0; overflow: hidden;
+      display: flex; align-items: center; justify-content: center; color: var(--text-muted);
+    }
+    .cover {
+      width: 100%; height: 100%; object-fit: cover; display: block;
+    }
+    .bar-bg { width: 100%; height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; margin-top: 8px; }
+    .bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.2s; }
+    .lyrics-box { padding: 10px 4px 48px; }
+    .lyric-line {
+      display: block; width: 100%; text-align: left; background: none; border: none;
+      padding: 6px 6px; font-size: 16px; line-height: 1.5; font-weight: 500;
+      color: var(--text-muted); opacity: 0.6; transform: scale(1) translateX(0); transform-origin: left center;
+      transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.38s ease, color 0.38s ease;
+      cursor: pointer;
+    }
+    .lyric-line.active { color: var(--text); font-weight: 600; opacity: 1; transform: scale(1.04) translateX(3px); }
+    .lyric-line.past { opacity: 0.35; }
+    .lyric-singer {
+      margin: 12px 0 2px 6px; padding-left: 8px; border-left: 2px solid var(--border);
+      font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted);
+    }
+    .lyric-tr {
+      display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--text-muted); opacity: 0.85;
+    }
+    footer {
+      background: var(--surface); border-top: 1px solid var(--border);
+      padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+      flex-shrink: 0;
+    }
+    .seek-row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-muted); font-family: monospace; margin: 8px 0; }
+    input[type="range"] { flex: 1; accent-color: var(--accent); height: 3px; }
+    .controls { display: flex; align-items: center; justify-content: center; gap: 18px; }
+    .icon-btn {
+      background: none; border: none; color: var(--text-muted); cursor: pointer;
+      width: 36px; height: 36px; border-radius: var(--r-sm);
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .icon-btn.on { color: var(--text); }
+    .play-btn {
+      background: var(--accent); color: var(--accent-contrast);
+      width: 42px; height: 42px; border-radius: 50%; border: none;
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    .wave-card { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; }
+    .wave-go-btn {
+      width: 100%; padding: 10px 14px; border-radius: var(--r-sm); border: 1px solid var(--accent);
+      background: var(--accent); color: var(--accent-contrast); font-size: 13px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    .mood-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; width: 100%; }
+    .mood-chip {
+      padding: 5px 10px; border-radius: var(--r-sm); border: 1px solid var(--border);
+      background: var(--surface); color: var(--text-muted); font-size: 11px; font-weight: 500; cursor: pointer;
+    }
+    .mood-chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+    .react-btn {
+      background: transparent; border: 1px solid var(--border); color: var(--text-muted);
+      width: 32px; height: 32px; border-radius: var(--r-sm); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .react-btn.active { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+    .react-btn.active .icon-heart { fill: currentColor; }
+    .toast {
+      position: fixed; bottom: 138px; left: 50%; transform: translateX(-50%);
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 14px; border-radius: var(--r-sm); font-size: 12px; z-index: 99; max-width: 90vw;
+      text-align: center;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Pulse</div>
+    <div class="status-pill"><span id="net-dot" class="dot"></span><span id="net-text">Офлайн</span></div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="offline">Плейлисты</button>
+    <button class="tab-btn" data-tab="karaoke">Караоке</button>
+    <button class="tab-btn" data-tab="eq">Звук / EQ</button>
+    <button class="tab-btn" data-tab="sync">Синк</button>
+  </nav>
+
+  <main>
+    <section id="tab-offline" class="panel active">
+      <div class="card wave-card">
+        <button id="m-wave-start" class="wave-go-btn">
+          <svg class="icon icon-sm icon-fill" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <span>Моя волна (офлайн)</span>
+        </button>
+        <div class="mood-chips" id="m-wave-moods">
+          <button class="mood-chip active" data-mood="any">Любое</button>
+          <button class="mood-chip" data-mood="energetic">Качающее</button>
+          <button class="mood-chip" data-mood="chill">Спокойное</button>
+          <button class="mood-chip" data-mood="night">Ночной вайб</button>
+          <button class="mood-chip" data-mood="phonk_remix">Фонк</button>
+        </div>
+        <div id="m-wave-info" class="hint-text">Синхронизируйте «My Wave Offline» с ПК для прогулок без сети</div>
+      </div>
+      <div id="offline-playlists"></div>
+      <div id="offline-tracks"></div>
+    </section>
+
+    <section id="tab-karaoke" class="panel">
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="row">
+          <div style="min-width:0;flex:1">
+            <div id="k-title" class="title">Нет трека</div>
+            <div id="k-artist" class="sub">Выберите трек в плейлисте</div>
+          </div>
+          <div style="display:flex;gap:4px;flex-shrink:0;">
+            <button id="m-off-minus" class="btn">-0.5с</button>
+            <button id="m-off-plus" class="btn">+0.5с</button>
+          </div>
+        </div>
+        <div class="row" style="gap:6px;">
+          <button id="m-btn-translate" class="btn" style="flex:1;">Перевод (API)</button>
+          <button id="m-btn-ai-karaoke" class="btn primary" style="flex:1;">ИИ-караоке (API)</button>
+        </div>
+      </div>
+      <div id="k-lines" class="lyrics-box"></div>
+    </section>
+
+    <section id="tab-eq" class="panel">
+      <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="title">5-полосный эквалайзер</div>
+        <div class="mood-chips" id="m-eq-presets">
+          <button class="mood-chip" data-preset="flat">Flat</button>
+          <button class="mood-chip" data-preset="bass">Bass Boost</button>
+          <button class="mood-chip" data-preset="vocal">Vocal</button>
+        </div>
+        <div id="m-eq-bands" style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;padding:6px 0;"></div>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="title">Slowed + Reverb / Speed Up</div>
+        <div class="row">
+          <span class="sub" style="color:var(--text);">Скорость</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span id="m-speed-val" class="sub" style="color:var(--text);font-family:monospace;">1.00x</span>
+            <button id="m-speed-reset" class="btn">1.0x</button>
+          </div>
+        </div>
+        <input id="m-speed-range" type="range" min="0.80" max="1.25" step="0.05" value="1.00" />
+        <div class="row">
+          <span class="sub" style="color:var(--text);">Reverb / Эхо</span>
+          <span id="m-reverb-val" class="sub" style="color:var(--text);font-family:monospace;">0%</span>
+        </div>
+        <input id="m-reverb-range" type="range" min="0" max="100" step="1" value="0" />
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="row">
+          <span class="title">Кроссфейд</span>
+          <span id="m-cf-val" class="sub" style="color:var(--text);">3.0 с</span>
+        </div>
+        <input id="m-cf-range" type="range" min="0" max="8" step="0.5" value="3" />
+        <label class="row" style="justify-content:flex-start;gap:8px;font-size:13px;color:var(--text);">
+          <input id="m-norm-check" type="checkbox" checked />
+          <span>Автовыравнивание громкости</span>
+        </label>
+        <label class="row" style="justify-content:flex-start;gap:8px;font-size:13px;color:var(--text);">
+          <input id="m-vr-check" type="checkbox" />
+          <span>Режим «Минус / Караоке» (убрать вокал)</span>
+        </label>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="row">
+          <span class="title">Таймер сна</span>
+          <span id="m-sleep-status" class="sub" style="color:var(--text);">Выкл</span>
+        </div>
+        <div class="mood-chips" id="m-sleep-chips">
+          <button class="mood-chip active" data-mins="0">Выкл</button>
+          <button class="mood-chip" data-mins="15">15 мин</button>
+          <button class="mood-chip" data-mins="30">30 мин</button>
+          <button class="mood-chip" data-mins="60">60 мин</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-sync" class="panel">
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="row">
+          <div>
+            <div class="title">Язык / Language</div>
+            <div id="m-lang-system-hint" class="sub">Системный язык: RU</div>
+          </div>
+        </div>
+        <div class="mood-chips" id="m-lang-switcher" style="justify-content:flex-start;">
+          <button type="button" class="mood-chip active" data-lang-mode="auto">Авто</button>
+          <button type="button" class="mood-chip" data-lang-mode="ru">Русский</button>
+          <button type="button" class="mood-chip" data-lang-mode="en">English</button>
+        </div>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="row">
+          <div style="min-width:0;flex:1;">
+            <div class="title">Память офлайн-кэша</div>
+            <div id="m-storage-info" class="sub">Подсчёт...</div>
+          </div>
+          <button id="m-btn-clean-cache" class="btn">Очистить лишнее</button>
+        </div>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="title">Синхронизация с ПК по Wi-Fi</div>
+        <div>
+          <div class="sub" style="margin-bottom:4px;">Адрес ПК (IP и порт)</div>
+          <input id="pc-url-input" type="text" class="input" placeholder="http://192.168.1.50:8765" />
+        </div>
+        <div class="row">
+          <button id="btn-sync-all" class="btn primary" style="flex:1;">Синхронизация с ПК</button>
+          <button id="btn-save-pc-url" class="btn">Сохранить IP</button>
+        </div>
+        <div id="sync-progress" class="hidden">
+          <div id="sync-progress-text" class="sub" style="color:var(--text);">Подготовка...</div>
+          <div class="bar-bg"><div id="sync-progress-bar" class="bar-fill"></div></div>
+        </div>
+      </div>
+      <div id="sync-summary"></div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+        <div class="title">Облачный ИИ (API) и Community Hub</div>
+        <div class="mood-chips" id="m-api-presets">
+          <button class="mood-chip" data-url="https://api.groq.com/openai/v1" data-model="llama-3.3-70b-versatile">Groq (бесплатно)</button>
+          <button class="mood-chip" data-url="https://openrouter.ai/api/v1" data-model="google/gemini-2.0-flash-exp:free">OpenRouter</button>
+          <button class="mood-chip" data-url="https://generativelanguage.googleapis.com/v1beta/openai" data-model="gemini-2.5-flash">Gemini</button>
+          <button class="mood-chip" data-url="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+        </div>
+        <div>
+          <div class="sub" style="margin-bottom:4px;">API Base URL</div>
+          <input id="m-api-url" type="text" class="input" placeholder="https://api.groq.com/openai/v1" />
+        </div>
+        <div>
+          <div class="sub" style="margin-bottom:4px;">API Key (для перевода и Groq Whisper караоке)</div>
+          <input id="m-api-key" type="password" class="input" placeholder="gsk_... / sk-..." />
+        </div>
+        <div>
+          <div class="sub" style="margin-bottom:4px;">Модель перевода</div>
+          <input id="m-api-model" type="text" class="input" placeholder="llama-3.3-70b-versatile" />
+        </div>
+        <div>
+          <div class="sub" style="margin-bottom:4px;">Pulse Community Lyrics Hub URL (опционально)</div>
+          <input id="m-hub-url" type="text" class="input" placeholder="https://pulse-lyrics-hub....workers.dev" />
+        </div>
+        <button id="m-btn-save-api" class="btn primary">Сохранить настройки API</button>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="row" style="gap:10px;">
+      <div class="cover-wrap" id="m-cover-box">
+        <img id="m-cover" class="cover hidden" alt="" />
+        <svg id="m-cover-placeholder" class="icon icon-sm" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      </div>
+      <div style="min-width:0;flex:1">
+        <div id="m-title" class="title">Нет активного трека</div>
+        <div id="m-artist" class="sub"></div>
+      </div>
+      <button id="m-like" class="react-btn" title="Нравится">
+        <svg class="icon icon-sm icon-heart" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+      </button>
+      <button id="m-dislike" class="react-btn" title="Не рекомендовать">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>
+      </button>
+    </div>
+    <div class="seek-row">
+      <span id="m-cur">0:00</span>
+      <input id="m-seek" type="range" min="0" max="100" value="0" step="0.1" />
+      <span id="m-tot">0:00</span>
+    </div>
+    <div class="controls">
+      <button id="m-shuffle" class="icon-btn" title="Перемешать">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="m18 2 4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="m18 14 4 4-4 4"/></svg>
+      </button>
+      <button id="m-prev" class="icon-btn" title="Назад">
+        <svg class="icon" viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg>
+      </button>
+      <button id="m-play" class="play-btn" title="Старт/Пауза">
+        <svg class="icon icon-fill" viewBox="0 0 24 24" style="margin-left:2px;"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+      </button>
+      <button id="m-next" class="icon-btn" title="Вперёд">
+        <svg class="icon" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
+      </button>
+      <button id="m-repeat" class="icon-btn" title="Повтор">
+        <svg class="icon" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+      </button>
+    </div>
+  </footer>
+
+  <div id="m-toast" class="toast hidden"></div>
+  <script src="/static/i18n.js"></script>
+  <script src="/static/audio_engine.js"></script>
+  <script src="/static/mobile.js"></script>
+</body>
+</html>
