@@ -378,6 +378,133 @@ public class MainActivity extends BridgeActivity {
             return bos.toByteArray();
         }
 
+        private int parseDurationSec(String text) {
+            if (text == null || text.trim().isEmpty()) return 0;
+            String[] parts = text.trim().split(":");
+            try {
+                if (parts.length == 2) {
+                    return Integer.parseInt(parts[0]) * 60 + Integer.parseInt(parts[1]);
+                } else if (parts.length == 3) {
+                    return Integer.parseInt(parts[0]) * 3600 + Integer.parseInt(parts[1]) * 60 + Integer.parseInt(parts[2]);
+                }
+            } catch (Exception ignored) {}
+            return 0;
+        }
+
+        private String extractRunsText(JSONObject obj) {
+            if (obj == null) return "";
+            String simple = obj.optString("simpleText", "");
+            if (!simple.isEmpty()) return simple;
+            JSONArray runs = obj.optJSONArray("runs");
+            if (runs == null) return "";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < runs.length(); i++) {
+                JSONObject r = runs.optJSONObject(i);
+                if (r != null) sb.append(r.optString("text", ""));
+            }
+            return sb.toString().trim();
+        }
+
+        private boolean isNonMusicTitle(String titleLower) {
+            String[] bad = {
+                "реакция", "reaction", "реакт", "подкаст", "podcast", "интервью", "interview",
+                "обзор", "review", "влог", "vlog", "подписчики", "челлендж", "challenge",
+                "пранк", "prank", "разбор", "стрим", "livestream", "полный альбом", "full album",
+                "compilation", "сборник", "1 hour", "10 hours", "1 час", "как сделать", "tutorial",
+                "behind the scenes", "making of", "backstage", "реакции"
+            };
+            for (String b : bad) {
+                if (titleLower.contains(b)) return true;
+            }
+            return false;
+        }
+
+        @JavascriptInterface
+        public String searchYouTube(String query, int limit) {
+            try {
+                if (query == null || query.trim().isEmpty()) {
+                    return "{\"ok\":true,\"tracks\":[]}";
+                }
+                int maxRes = Math.max(1, Math.min(limit <= 0 ? 15 : limit, 25));
+                JSONObject client = new JSONObject();
+                client.put("clientName", "WEB");
+                client.put("clientVersion", "2.20250219.01.00");
+                client.put("hl", "en");
+                client.put("gl", "US");
+                JSONObject ctx = new JSONObject();
+                ctx.put("client", client);
+                JSONObject body = new JSONObject();
+                body.put("query", query.trim());
+                body.put("context", ctx);
+
+                URL url = new URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("User-Agent", YT_VISIONOS_UA);
+
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    return buildErrorJson("YouTube search HTTP " + code);
+                }
+                String respText = readStreamText(conn.getInputStream(), MAX_JSON_BYTES);
+                JSONObject root = new JSONObject(respText);
+                JSONArray sections = root
+                        .optJSONObject("contents")
+                        .optJSONObject("twoColumnSearchResultsRenderer")
+                        .optJSONObject("primaryContents")
+                        .optJSONObject("sectionListRenderer")
+                        .optJSONArray("contents");
+
+                JSONArray tracks = new JSONArray();
+                if (sections != null) {
+                    for (int s = 0; s < sections.length() && tracks.length() < maxRes; s++) {
+                        JSONObject sec = sections.optJSONObject(s);
+                        if (sec == null) continue;
+                        JSONObject isr = sec.optJSONObject("itemSectionRenderer");
+                        if (isr == null) continue;
+                        JSONArray items = isr.optJSONArray("contents");
+                        if (items == null) continue;
+                        for (int i = 0; i < items.length() && tracks.length() < maxRes; i++) {
+                            JSONObject it = items.optJSONObject(i);
+                            if (it == null) continue;
+                            JSONObject vr = it.optJSONObject("videoRenderer");
+                            if (vr == null) continue;
+                            String vid = vr.optString("videoId", "");
+                            if (!vid.matches("^[A-Za-z0-9_-]{11}$")) continue;
+                            String title = extractRunsText(vr.optJSONObject("title"));
+                            String artist = extractRunsText(vr.optJSONObject("ownerText"));
+                            String durStr = extractRunsText(vr.optJSONObject("lengthText"));
+                            int durSec = parseDurationSec(durStr);
+                            if (durSec < 45 || durSec > 540) continue;
+                            if (isNonMusicTitle(title.toLowerCase(Locale.ROOT))) continue;
+
+                            JSONObject tr = new JSONObject();
+                            tr.put("id", "youtube:" + vid);
+                            tr.put("video_id", vid);
+                            tr.put("title", title);
+                            tr.put("artist", artist.replace(" - Topic", "").trim());
+                            tr.put("duration", durSec);
+                            tr.put("cover_url", "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg");
+                            tracks.put(tr);
+                        }
+                    }
+                }
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("tracks", tracks);
+                return out.toString();
+            } catch (Exception e) {
+                return buildErrorJson(e.getMessage() != null ? e.getMessage() : "Search failed");
+            }
+        }
+
         @JavascriptInterface
         public String downloadYouTubeAudioBase64(String videoId) {
             try {

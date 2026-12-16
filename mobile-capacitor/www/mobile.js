@@ -401,7 +401,73 @@
         return URL.createObjectURL(blob);
       }
     } catch {}
+    if (/^https?:\/\//i.test(urlPath)) return urlPath;
+    if (!state.pcUrl) return null;
     return `${state.pcUrl}${urlPath}`;
+  }
+
+  function parseLrcText(lrc) {
+    if (!lrc || typeof lrc !== "string") return [];
+    const out = [];
+    const re = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)/;
+    for (const raw of lrc.split(/\r?\n/)) {
+      const m = raw.match(re);
+      if (!m) continue;
+      const min = parseInt(m[1], 10) || 0;
+      const sec = parseInt(m[2], 10) || 0;
+      const ms = m[3] ? parseInt(m[3].padEnd(3, "0").slice(0, 3), 10) : 0;
+      const text = (m[4] || "").trim();
+      if (text) out.push({ time: Math.round((min * 60 + sec + ms / 1000) * 100) / 100, text });
+    }
+    return out;
+  }
+
+  async function autoFetchLyricsForTrack(track) {
+    if (!track || !track.id) return;
+    if ((track.lyrics_type === "ai_synced" || track.lyrics_type === "lrc_synced") && Array.isArray(track.lyrics_data) && track.lyrics_data.length) {
+      return;
+    }
+    // 1. Pulse Community Hub
+    try {
+      const hdata = await hubFetchJson(`/api/hub/lyrics/${encodeURIComponent(track.id)}`);
+      if (Array.isArray(hdata.lines) && hdata.lines.length) {
+        track.lyrics_type = "ai_synced";
+        track.lyrics_data = hdata.lines;
+        if (state.tracksById[track.id]) {
+          state.tracksById[track.id] = track;
+          idbPut(STORE_TRACKS, track).catch(() => {});
+        }
+        if (state.queue[state.currentIndex]?.id === track.id) renderKaraoke(track);
+        return;
+      }
+    } catch {}
+    // 2. LRCLIB (прямой HTTPS)
+    try {
+      const cleanTitle = String(track.title || "").replace(/\s*[\(\[].*?[\)\]]\s*/g, " ").trim();
+      const q = `${track.artist || ""} ${cleanTitle}`.trim();
+      if (!q) return;
+      const r = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`);
+      if (!r.ok) return;
+      const list = await r.json();
+      if (!Array.isArray(list) || !list.length) return;
+      const best = list.find((x) => x.syncedLyrics) || list.find((x) => x.plainLyrics);
+      if (!best) return;
+      if (best.syncedLyrics) {
+        const lines = parseLrcText(best.syncedLyrics);
+        if (lines.length) {
+          track.lyrics_type = "lrc_synced";
+          track.lyrics_data = lines;
+        }
+      } else if (best.plainLyrics) {
+        track.lyrics_type = "genius_plain";
+        track.lyrics_data = best.plainLyrics;
+      }
+      if (state.tracksById[track.id]) {
+        state.tracksById[track.id] = track;
+        idbPut(STORE_TRACKS, track).catch(() => {});
+      }
+      if (state.queue[state.currentIndex]?.id === track.id) renderKaraoke(track);
+    } catch {}
   }
 
   async function playAt(index, { crossfade = false } = {}) {
@@ -432,6 +498,7 @@
     }
 
     renderKaraoke(track);
+    autoFetchLyricsForTrack(track);
     updateMediaSession(track, resolvedCover);
     updateMobileReactionButtons();
     renderOffline();
@@ -442,7 +509,31 @@
       setTimeout(() => URL.revokeObjectURL(oldBlob), Math.round((audio.settings.crossfadeSec + 1) * 1000));
       state.currentAudioBlobUrl = null;
     }
-    const audioSrc = await resolveOfflineBlobUrl(track.audio_url);
+
+    let audioSrc = track.audio_url ? await resolveOfflineBlobUrl(track.audio_url) : null;
+    if (!audioSrc) {
+      const ytId = extractYtId(track.id);
+      if (ytId && window.PulseMediaBridge && typeof window.PulseMediaBridge.downloadYouTubeAudioBase64 === "function") {
+        toast(`Загружаю «${track.title}»...`);
+        await new Promise((r) => setTimeout(r, 25));
+        try {
+          const res = JSON.parse(window.PulseMediaBridge.downloadYouTubeAudioBase64(ytId));
+          if (!res.ok || !res.b64) throw new Error(res.error || "Не удалось загрузить аудио");
+          const blob = b64ToBlob(res.b64, res.mime || "audio/mp4");
+          audioSrc = URL.createObjectURL(blob);
+        } catch (e) {
+          toast(`Ошибка загрузки трека: ${e.message}`);
+          return;
+        }
+      } else if (ytId && state.pcUrl) {
+        const pcTok = (localStorage.getItem(PC_TOKEN_KEY) || "").trim();
+        audioSrc = `${state.pcUrl}/api/stream?url=${encodeURIComponent(buildTrackWebUrl(track.id))}&token=${encodeURIComponent(pcTok)}`;
+      }
+    }
+    if (!audioSrc) {
+      toast("Трек недоступен офлайн — подключите интернет или синхронизируйте с ПК");
+      return;
+    }
     state.currentAudioBlobUrl = audioSrc;
     audio.playUrl(audioSrc, { crossfade }).catch(() => toast("Нажмите Play"));
   }
@@ -630,8 +721,27 @@
     localStorage.setItem(PENDING_FEEDBACK_KEY, JSON.stringify(fb));
   }
 
+  const STATS_KEY = "pulse_mobile_stats_v1";
+  function loadMobileStats() {
+    return readJsonLS(STATS_KEY, { totalPlays: 0, tracks: {}, artists: {} });
+  }
+  function recordMobilePlayStat(track) {
+    if (!track || !track.id) return;
+    const st = loadMobileStats();
+    st.totalPlays = (st.totalPlays || 0) + 1;
+    const prevT = st.tracks[track.id] || { title: track.title || track.id, artist: track.artist || "", count: 0 };
+    prevT.count += 1;
+    prevT.title = track.title || prevT.title;
+    prevT.artist = track.artist || prevT.artist;
+    st.tracks[track.id] = prevT;
+    const art = (track.artist || "Unknown").trim() || "Unknown";
+    st.artists[art] = (st.artists[art] || 0) + 1;
+    localStorage.setItem(STATS_KEY, JSON.stringify(st));
+  }
+
   function markMobileTrackPlayed(track) {
     if (!track || !track.id) return;
+    recordMobilePlayStat(track);
     queueOfflineFeedback("event", { id: track.id, title: track.title, artist: track.artist, event: "play" });
     if (state.inWaveMode) {
       const played = new Set(readJsonLS(PLAYED_WAVE_KEY, []));
@@ -665,7 +775,11 @@
     updateMobileReactionButtons();
     if (next === 1) {
       toast(`Лайк: ${tr.title}`);
+      syncFavoritePlaylist(tr, true);
+    } else if (next === 0) {
+      syncFavoritePlaylist(tr, false);
     } else if (next === -1) {
+      syncFavoritePlaylist(tr, false);
       toast(`Не рекомендовать: ${tr.title}`);
       const idx = state.currentIndex;
       state.queue.splice(idx, 1);
@@ -680,24 +794,66 @@
   document.getElementById("m-like").addEventListener("click", () => setMobileReaction(1));
   document.getElementById("m-dislike").addEventListener("click", () => setMobileReaction(-1));
 
-  function startMobileOfflineWave() {
+  async function syncFavoritePlaylist(track, add) {
+    if (!track || !track.id) return;
+    const favId = "favorites";
+    let favPl = state.playlists.find((p) => p.id === favId);
+    if (add) {
+      if (!state.tracksById[track.id]) {
+        await idbPut(STORE_TRACKS, track);
+      }
+      if (!favPl) favPl = { id: favId, name: "Любимое", track_ids: [] };
+      if (!favPl.track_ids.includes(track.id)) {
+        favPl.track_ids.unshift(track.id);
+        await idbPut(STORE_PLAYLISTS, favPl);
+      }
+    } else if (favPl && favPl.track_ids.includes(track.id)) {
+      favPl.track_ids = favPl.track_ids.filter((id) => id !== track.id);
+      await idbPut(STORE_PLAYLISTS, favPl);
+    }
+    await loadFromIndexedDB();
+    renderOffline();
+  }
+
+  async function startMobileOfflineWave() {
     const wavePl = state.playlists.find((p) => p.name === WAVE_PLAYLIST_NAME);
     const infoEl = document.getElementById("m-wave-info");
     const ids = wavePl ? (wavePl.track_ids || []) : [];
-    if (!wavePl || !ids.length) {
-      toast("Сначала заготовьте «Волну для прогулки» на ПК и нажмите Синхронизация.");
-      return;
-    }
-    const allPool = ids
+    let allPool = ids
       .map((id) => state.tracksById[id])
-      .filter((t) => t && t.audio_url && (state.reactions[t.id] || 0) !== -1);
+      .filter((t) => t && (state.reactions[t.id] || 0) !== -1);
+
+    if (!allPool.length) {
+      allPool = Object.values(state.tracksById).filter((t) => t && (state.reactions[t.id] || 0) !== -1);
+    }
 
     let filtered = state.waveMood === "any"
       ? allPool
       : allPool.filter((t) => (t.mood_tag || "any") === state.waveMood);
     if (!filtered.length) filtered = allPool;
+
+    // Если офлайн-кэш пуст — запускаем онлайн «Мою волну» напрямую через YouTube!
+    if (!filtered.length && window.PulseMediaBridge && typeof window.PulseMediaBridge.searchYouTube === "function") {
+      const moodQueries = {
+        any: "popular music hits audio",
+        energetic: "energetic electronic workout music audio",
+        chill: "chill lofi indie music audio",
+        night: "night drive synthwave dark pop audio",
+        phonk_remix: "drift phonk remix audio",
+      };
+      const q = moodQueries[state.waveMood] || moodQueries.any;
+      toast("Подбираю онлайн-волну...");
+      await new Promise((r) => setTimeout(r, 25));
+      try {
+        const res = JSON.parse(window.PulseMediaBridge.searchYouTube(q, 15));
+        if (res.ok && Array.isArray(res.tracks) && res.tracks.length) {
+          filtered = res.tracks.filter((t) => (state.reactions[t.id] || 0) !== -1);
+        }
+      } catch {}
+    }
+
     if (!filtered.length) {
-      toast("В офлайн-волне нет доступных треков. Выполните синхронизацию с ПК.");
+      toast("Нет треков для Волны — найдите песни в «Поиске» или синхронизируйте с ПК.");
       return;
     }
 
@@ -710,7 +866,7 @@
 
     state.inWaveMode = true;
     state.queue = shuffled;
-    infoEl.textContent = `Офлайн-волна: ${shuffled.length} треков (${state.waveMood})`;
+    infoEl.textContent = `Моя волна: ${shuffled.length} треков (${state.waveMood})`;
     playAt(0);
   }
 
@@ -1494,7 +1650,10 @@
     }
     toast(`Скачиваю «${tr.title}» в офлайн...`);
     try {
-      const ldata = await hubFetchJson(`/api/hub/lyrics/${encodeURIComponent(tr.track_id)}`);
+      let ldata = { lines: [] };
+      try {
+        ldata = await hubFetchJson(`/api/hub/lyrics/${encodeURIComponent(tr.track_id)}`);
+      } catch {}
       const mediaCache = await caches.open(MEDIA_CACHE);
       let audioCacheKey = `/api/sync/file/audio/${tr.track_id.replace(/[^A-Za-z0-9_-]/g, "_")}.m4a`;
       let coverCacheKey = null;
@@ -1701,9 +1860,452 @@
     }
   });
 
+  // --- Мои плейлисты (создание + модалка добавления/удаления трека) ---
+  let pendingModalTrack = null;
+
+  function openMobilePlaylistModal(track) {
+    pendingModalTrack = track;
+    const modal = document.getElementById("m-pl-modal");
+    const titleEl = document.getElementById("m-pl-modal-title");
+    const listEl = document.getElementById("m-pl-modal-list");
+    if (!modal || !listEl) return;
+    if (titleEl) titleEl.textContent = track ? `Плейлисты: ${track.title}` : "Новый плейлист";
+    listEl.textContent = "";
+
+    if (!state.playlists.length) {
+      const empty = document.createElement("div");
+      empty.className = "sub";
+      empty.textContent = "Плейлистов пока нет — создайте первый ниже.";
+      listEl.appendChild(empty);
+    } else {
+      state.playlists.forEach((pl) => {
+        const has = track && Array.isArray(pl.track_ids) && pl.track_ids.includes(track.id);
+        const row = document.createElement("div");
+        row.className = "row";
+        row.style.padding = "6px 8px";
+        row.style.border = "1px solid var(--border)";
+        row.style.borderRadius = "var(--r-sm)";
+
+        const nameEl = document.createElement("div");
+        nameEl.className = "title";
+        nameEl.style.flex = "1";
+        nameEl.textContent = `${pl.name} (${(pl.track_ids || []).length})`;
+
+        const btn = document.createElement("button");
+        btn.className = has ? "btn" : "btn primary";
+        btn.textContent = has ? "Убрать" : "Добавить";
+        btn.addEventListener("click", async () => {
+          if (!track) return;
+          if (!state.tracksById[track.id]) {
+            await idbPut(STORE_TRACKS, track);
+          }
+          const ids = Array.isArray(pl.track_ids) ? [...pl.track_ids] : [];
+          if (has) {
+            pl.track_ids = ids.filter((id) => id !== track.id);
+            toast(`Убрано из «${pl.name}»`);
+          } else {
+            ids.unshift(track.id);
+            pl.track_ids = ids;
+            toast(`Добавлено в «${pl.name}»`);
+          }
+          await idbPut(STORE_PLAYLISTS, pl);
+          await loadFromIndexedDB();
+          renderOffline();
+          openMobilePlaylistModal(track);
+        });
+
+        row.appendChild(nameEl);
+        if (track) row.appendChild(btn);
+        listEl.appendChild(row);
+      });
+    }
+    modal.classList.remove("hidden");
+  }
+
+  document.getElementById("m-pl-modal-close")?.addEventListener("click", () => {
+    document.getElementById("m-pl-modal")?.classList.add("hidden");
+  });
+  document.getElementById("m-pl-modal")?.addEventListener("click", (e) => {
+    if (e.target.id === "m-pl-modal") e.target.classList.add("hidden");
+  });
+  document.getElementById("m-btn-new-pl")?.addEventListener("click", () => {
+    openMobilePlaylistModal(null);
+  });
+  document.getElementById("m-pl-create-add")?.addEventListener("click", async () => {
+    const inp = document.getElementById("m-pl-new-name");
+    const name = (inp?.value || "").trim();
+    if (!name) {
+      toast("Введите название плейлиста");
+      return;
+    }
+    const newPl = {
+      id: `pl_${Date.now()}`,
+      name,
+      track_ids: [],
+    };
+    if (pendingModalTrack) {
+      if (!state.tracksById[pendingModalTrack.id]) {
+        await idbPut(STORE_TRACKS, pendingModalTrack);
+      }
+      newPl.track_ids.push(pendingModalTrack.id);
+    }
+    await idbPut(STORE_PLAYLISTS, newPl);
+    await loadFromIndexedDB();
+    renderOffline();
+    if (inp) inp.value = "";
+    document.getElementById("m-pl-modal")?.classList.add("hidden");
+    toast(pendingModalTrack ? `Создан «${name}» и добавлен трек` : `Плейлист «${name}» создан`);
+  });
+
+  // --- Общий рендер списка треков (Поиск YouTube + ИИ-Диджей) ---
+  async function saveAnyTrackOffline(track, btnEl) {
+    await saveHubTrackOffline(
+      {
+        track_id: track.id,
+        title: track.title,
+        artist: track.artist,
+        duration: track.duration || 0,
+      },
+      btnEl
+    );
+  }
+
+  function renderStandaloneTrackList(container, tracks) {
+    if (!container) return;
+    container.textContent = "";
+    if (!tracks.length) {
+      const empty = document.createElement("div");
+      empty.className = "sub";
+      empty.style.padding = "12px 4px";
+      empty.textContent = "Ничего не найдено.";
+      container.appendChild(empty);
+      return;
+    }
+    tracks.forEach((tr, idx) => {
+      const row = document.createElement("div");
+      row.className = "track";
+
+      const covWrap = document.createElement("div");
+      covWrap.className = "cover-wrap";
+      if (tr.cover_url) {
+        const img = document.createElement("img");
+        img.className = "cover";
+        img.alt = "";
+        img.src = tr.cover_url;
+        covWrap.appendChild(img);
+      }
+
+      const info = document.createElement("div");
+      info.style.minWidth = "0";
+      info.style.flex = "1";
+      const tEl = document.createElement("div");
+      tEl.className = "title";
+      tEl.textContent = tr.title || tr.id;
+      const aEl = document.createElement("div");
+      aEl.className = "sub";
+      aEl.textContent = `${tr.artist || ""}${tr.duration ? " · " + fmt(tr.duration) : ""}`;
+      info.appendChild(tEl);
+      info.appendChild(aEl);
+
+      const actions = document.createElement("div");
+      actions.style.display = "flex";
+      actions.style.gap = "5px";
+      actions.style.flexShrink = "0";
+
+      const playBtn = document.createElement("button");
+      playBtn.className = "btn";
+      playBtn.style.padding = "5px 8px";
+      playBtn.textContent = "▶";
+
+      const addBtn = document.createElement("button");
+      addBtn.className = "btn";
+      addBtn.style.padding = "5px 8px";
+      addBtn.textContent = "+";
+      addBtn.title = "Добавить в плейлист";
+
+      const saveBtn = document.createElement("button");
+      saveBtn.className = "btn";
+      saveBtn.style.padding = "5px 8px";
+      const isOff = Boolean(state.tracksById[tr.id]?.prepared);
+      saveBtn.textContent = isOff ? "Офлайн" : "⬇";
+      saveBtn.disabled = isOff;
+
+      const doPlay = (ev) => {
+        ev.stopPropagation();
+        state.inWaveMode = false;
+        state.queue = tracks;
+        playAt(idx);
+      };
+
+      row.addEventListener("click", doPlay);
+      playBtn.addEventListener("click", doPlay);
+      addBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openMobilePlaylistModal(tr);
+      });
+      saveBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        saveAnyTrackOffline(tr, saveBtn);
+      });
+
+      actions.appendChild(playBtn);
+      actions.appendChild(addBtn);
+      actions.appendChild(saveBtn);
+      row.appendChild(covWrap);
+      row.appendChild(info);
+      row.appendChild(actions);
+      container.appendChild(row);
+    });
+  }
+
+  // --- Поиск YouTube прямо на Android ---
+  async function runMobileYouTubeSearch(query) {
+    const q = (query || "").trim();
+    const box = document.getElementById("m-yt-results");
+    const btn = document.getElementById("m-btn-yt-search");
+    if (!q || !box) return;
+    if (btn) btn.disabled = true;
+    box.textContent = "";
+    const loadEl = document.createElement("div");
+    loadEl.className = "sub";
+    loadEl.style.padding = "12px 4px";
+    loadEl.textContent = "Ищу музыку на YouTube...";
+    box.appendChild(loadEl);
+    await new Promise((r) => setTimeout(r, 25));
+
+    try {
+      let tracks = [];
+      if (window.PulseMediaBridge && typeof window.PulseMediaBridge.searchYouTube === "function") {
+        const res = JSON.parse(window.PulseMediaBridge.searchYouTube(q, 15));
+        if (!res.ok) throw new Error(res.error || "Ошибка поиска");
+        tracks = Array.isArray(res.tracks) ? res.tracks : [];
+      } else if (state.pcUrl) {
+        const data = await pcRequestJson("GET", `/api/search?q=${encodeURIComponent(q)}&source=youtube&limit=15`);
+        tracks = (data.tracks || []).map((t) => ({
+          id: t.id,
+          title: t.title,
+          artist: t.artist,
+          duration: t.duration || 0,
+          cover_url: t.thumbnail || buildTrackThumbUrl(t.id),
+        }));
+      } else {
+        throw new Error("Поиск YouTube работает в приложении Pulse.apk или при подключённом ПК");
+      }
+      renderStandaloneTrackList(box, tracks);
+    } catch (e) {
+      box.textContent = "";
+      const errEl = document.createElement("div");
+      errEl.className = "sub";
+      errEl.style.padding = "12px 4px";
+      errEl.textContent = `Ошибка поиска: ${e.message}`;
+      box.appendChild(errEl);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  document.getElementById("m-btn-yt-search")?.addEventListener("click", () => {
+    runMobileYouTubeSearch(document.getElementById("m-yt-search")?.value || "");
+  });
+  document.getElementById("m-yt-search")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runMobileYouTubeSearch(e.target.value || "");
+    }
+  });
+
+  // --- ИИ-Диджей на Android (через облачный API) ---
+  let lastDjTracks = [];
+  let lastDjPrompt = "";
+
+  document.querySelectorAll("#m-dj-chips .mood-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const ta = document.getElementById("m-dj-prompt");
+      if (ta) ta.value = chip.textContent || "";
+    });
+  });
+
+  document.getElementById("m-btn-dj-run")?.addEventListener("click", async () => {
+    const prompt = (document.getElementById("m-dj-prompt")?.value || "").trim();
+    if (!prompt) {
+      toast("Опишите настроение или жанр для ИИ-Диджея");
+      return;
+    }
+    const saved = readJsonLS("pulse_mobile_api_cfg", {});
+    const apiUrl = String(saved.apiUrl || "https://api.groq.com/openai/v1").trim().replace(/\/+$/, "");
+    const apiKey = String(saved.apiKey || "").trim();
+    const apiModel = String(saved.apiModel || "llama-3.3-70b-versatile").trim();
+    if (!apiKey) {
+      toast("Укажите API Key во вкладке «Синк» (например, бесплатный Groq)");
+      openMobileTab("sync");
+      return;
+    }
+
+    const btn = document.getElementById("m-btn-dj-run");
+    const savePlBtn = document.getElementById("m-btn-dj-save");
+    const statusEl = document.getElementById("m-dj-status");
+    const box = document.getElementById("m-dj-results");
+    btn.disabled = true;
+    btn.textContent = "Подбираю...";
+    if (savePlBtn) savePlBtn.classList.add("hidden");
+    if (statusEl) statusEl.textContent = "ИИ-Диджей составляет треклист...";
+
+    try {
+      const endpoint = apiUrl.endsWith("/chat/completions") ? apiUrl : `${apiUrl}/chat/completions`;
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: apiModel,
+          temperature: 0.7,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content:
+                'Ты музыкальный ИИ-Диджей. Верни ТОЛЬКО JSON вида {"tracks": [{"artist": "...", "title": "..."}]} (8-10 реальных треков, точно подходящих под запрос). Без лишнего текста.',
+            },
+            { role: "user", content: prompt },
+          ],
+        }),
+      });
+      if (!resp.ok) throw new Error(`API HTTP ${resp.status}`);
+      const data = await resp.json();
+      const raw = ((data.choices && data.choices[0]?.message?.content) || "").trim();
+      const parsed = JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+      const wanted = Array.isArray(parsed.tracks) ? parsed.tracks.slice(0, 10) : [];
+      if (!wanted.length) throw new Error("ИИ не вернул список треков");
+
+      const resolved = [];
+      for (let i = 0; i < wanted.length; i++) {
+        const w = wanted[i];
+        const q = `${w.artist || ""} ${w.title || ""}`.trim();
+        if (!q) continue;
+        if (statusEl) statusEl.textContent = `Ищу треки на YouTube (${i + 1}/${wanted.length})...`;
+        await new Promise((r) => setTimeout(r, 15));
+        if (window.PulseMediaBridge && typeof window.PulseMediaBridge.searchYouTube === "function") {
+          try {
+            const sr = JSON.parse(window.PulseMediaBridge.searchYouTube(q, 2));
+            if (sr.ok && Array.isArray(sr.tracks) && sr.tracks.length) {
+              resolved.push(sr.tracks[0]);
+            }
+          } catch {}
+        }
+      }
+      lastDjTracks = resolved;
+      lastDjPrompt = prompt;
+      renderStandaloneTrackList(box, resolved);
+      if (statusEl) statusEl.textContent = `Готово: найдено ${resolved.length} треков.`;
+      if (resolved.length && savePlBtn) savePlBtn.classList.remove("hidden");
+    } catch (e) {
+      if (statusEl) statusEl.textContent = `Ошибка ИИ-Диджея: ${e.message}`;
+      toast(`Ошибка ИИ-Диджея: ${e.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Подобрать треки";
+    }
+  });
+
+  document.getElementById("m-btn-dj-save")?.addEventListener("click", async () => {
+    if (!lastDjTracks.length) return;
+    const plName = `ИИ-Диджей: ${lastDjPrompt.slice(0, 28)}`;
+    const ids = [];
+    for (const t of lastDjTracks) {
+      if (!state.tracksById[t.id]) await idbPut(STORE_TRACKS, t);
+      ids.push(t.id);
+    }
+    await idbPut(STORE_PLAYLISTS, { id: `dj_${Date.now()}`, name: plName, track_ids: ids });
+    await loadFromIndexedDB();
+    renderOffline();
+    toast(`Плейлист «${plName}» сохранён!`);
+  });
+
+  // --- Итоги / Статистика прослушиваний на Android ---
+  function renderMobileStats() {
+    const st = loadMobileStats();
+    const playsEl = document.getElementById("m-stat-plays");
+    const likesEl = document.getElementById("m-stat-likes");
+    const offEl = document.getElementById("m-stat-offline");
+    const artEl = document.getElementById("m-stat-artists");
+    const trEl = document.getElementById("m-stat-tracks");
+
+    const likesCount = Object.values(state.reactions || {}).filter((v) => v === 1).length;
+    const offlineCount = Object.values(state.tracksById || {}).filter((t) => t && t.prepared).length;
+    if (playsEl) playsEl.textContent = String(st.totalPlays || 0);
+    if (likesEl) likesEl.textContent = String(likesCount);
+    if (offEl) offEl.textContent = String(offlineCount);
+
+    if (artEl) {
+      const topA = Object.entries(st.artists || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
+      artEl.textContent = "";
+      if (!topA.length) {
+        artEl.textContent = "Пока нет данных — послушайте несколько треков.";
+      } else {
+        topA.forEach(([name, cnt], i) => {
+          const row = document.createElement("div");
+          row.className = "row";
+          row.style.padding = "4px 0";
+          const l = document.createElement("span");
+          l.className = "title";
+          l.textContent = `${i + 1}. ${name}`;
+          const r = document.createElement("span");
+          r.className = "sub";
+          r.textContent = `${cnt} просл.`;
+          row.appendChild(l);
+          row.appendChild(r);
+          artEl.appendChild(row);
+        });
+      }
+    }
+
+    if (trEl) {
+      const topT = Object.values(st.tracks || {}).sort((a, b) => b.count - a.count).slice(0, 10);
+      trEl.textContent = "";
+      if (!topT.length) {
+        trEl.textContent = "Пока нет данных.";
+      } else {
+        topT.forEach((t, i) => {
+          const row = document.createElement("div");
+          row.className = "row";
+          row.style.padding = "4px 0";
+          const l = document.createElement("div");
+          l.style.minWidth = "0";
+          l.style.flex = "1";
+          const tt = document.createElement("div");
+          tt.className = "title";
+          tt.textContent = `${i + 1}. ${t.title}`;
+          const aa = document.createElement("div");
+          aa.className = "sub";
+          aa.textContent = t.artist;
+          l.appendChild(tt);
+          l.appendChild(aa);
+          const r = document.createElement("span");
+          r.className = "sub";
+          r.textContent = `${t.count}×`;
+          row.appendChild(l);
+          row.appendChild(r);
+          trEl.appendChild(row);
+        });
+      }
+    }
+  }
+
+  document.querySelectorAll('.tab-btn[data-tab="stats"]').forEach((b) => {
+    b.addEventListener("click", renderMobileStats);
+  });
+  document.getElementById("m-btn-reset-stats")?.addEventListener("click", () => {
+    localStorage.removeItem(STATS_KEY);
+    renderMobileStats();
+    toast("Статистика сброшена");
+  });
+
   // Старт
   loadFromIndexedDB().then(() => {
     renderOffline();
+    renderMobileStats();
     checkPcConnection();
   });
 })();

@@ -65,16 +65,19 @@
     .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
     .dot.on { background: var(--accent); }
     .tabs {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      display: flex;
+      overflow-x: auto;
+      scrollbar-width: none;
       background: var(--surface);
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
+    .tabs::-webkit-scrollbar { display: none; }
     .tab-btn {
-      padding: 10px 4px; border: none; border-bottom: 2px solid transparent;
+      flex: 0 0 auto;
+      padding: 10px 12px; border: none; border-bottom: 2px solid transparent;
       background: transparent; color: var(--text-muted); font-size: 12px; font-weight: 500;
-      cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      cursor: pointer; white-space: nowrap;
     }
     .tab-btn.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
     main { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 12px 12px 24px; }
@@ -181,6 +184,21 @@
       padding: 8px 14px; border-radius: var(--r-sm); font-size: 12px; z-index: 99; max-width: 90vw;
       text-align: center;
     }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.72);
+      display: flex; align-items: center; justify-content: center; z-index: 120; padding: 16px;
+    }
+    .modal-box {
+      width: 100%; max-width: 360px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--r-md); padding: 14px; display: flex; flex-direction: column; gap: 10px;
+      max-height: 80vh; overflow-y: auto;
+    }
+    .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .stat-box {
+      background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm);
+      padding: 10px 8px; text-align: center;
+    }
+    .stat-num { font-size: 18px; font-weight: 600; color: var(--text); }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -192,8 +210,11 @@
 
   <nav class="tabs">
     <button class="tab-btn active" data-tab="offline">Плейлисты</button>
+    <button class="tab-btn" data-tab="search">Поиск</button>
+    <button class="tab-btn" data-tab="aidj">ИИ-Диджей</button>
     <button class="tab-btn" data-tab="karaoke">Караоке</button>
     <button class="tab-btn" data-tab="eq">Звук / EQ</button>
+    <button class="tab-btn" data-tab="stats">Итоги</button>
     <button class="tab-btn" data-tab="sync">Синк</button>
   </nav>
 
@@ -227,8 +248,43 @@
         </div>
         <div id="m-hub-list" class="hidden" style="display:flex;flex-direction:column;gap:4px;"></div>
       </div>
+      <div class="row" style="margin-bottom:8px;">
+        <div class="title">Мои плейлисты</div>
+        <button id="m-btn-new-pl" class="btn">+ Создать</button>
+      </div>
       <div id="offline-playlists"></div>
       <div id="offline-tracks"></div>
+    </section>
+
+    <section id="tab-search" class="panel">
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="title">Поиск музыки (YouTube)</div>
+        <div class="row" style="gap:6px;">
+          <input id="m-yt-search" type="text" class="input" placeholder="Исполнитель или название трека..." style="flex:1;" />
+          <button id="m-btn-yt-search" class="btn primary">Найти</button>
+        </div>
+        <div class="sub">Фильтрует влоги и реакции · Авто-караоке из Hub и LRCLIB</div>
+      </div>
+      <div id="m-yt-results"></div>
+    </section>
+
+    <section id="tab-aidj" class="panel">
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="title">ИИ-Диджей (API)</div>
+        <textarea id="m-dj-prompt" class="input" rows="3" placeholder="Например: 8 треков ночного фонка для поездки или спокойный lo-fi для учёбы..."></textarea>
+        <div class="mood-chips" id="m-dj-chips" style="justify-content:flex-start;">
+          <button type="button" class="mood-chip">8 треков агрессивного фонка</button>
+          <button type="button" class="mood-chip">Спокойный lo-fi для работы</button>
+          <button type="button" class="mood-chip">Synthwave 80-х</button>
+          <button type="button" class="mood-chip">Тёмный техно-сет</button>
+        </div>
+        <div class="row">
+          <button id="m-btn-dj-run" class="btn primary" style="flex:1;">Подобрать треки</button>
+          <button id="m-btn-dj-save" class="btn hidden">Сохранить плейлист</button>
+        </div>
+        <div id="m-dj-status" class="sub">Использует облачный API из вкладки «Синк» (бесплатный Groq, OpenRouter, Gemini).</div>
+      </div>
+      <div id="m-dj-results"></div>
     </section>
 
     <section id="tab-karaoke" class="panel">
@@ -303,6 +359,37 @@
           <button class="mood-chip" data-mins="30">30 мин</button>
           <button class="mood-chip" data-mins="60">60 мин</button>
         </div>
+      </div>
+    </section>
+
+    <section id="tab-stats" class="panel">
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="row">
+          <div class="title">Ваши итоги</div>
+          <button id="m-btn-reset-stats" class="btn">Сбросить</button>
+        </div>
+        <div class="stat-grid">
+          <div class="stat-box">
+            <div id="m-stat-plays" class="stat-num">0</div>
+            <div class="sub">Прослушиваний</div>
+          </div>
+          <div class="stat-box">
+            <div id="m-stat-likes" class="stat-num">0</div>
+            <div class="sub">Любимых</div>
+          </div>
+          <div class="stat-box">
+            <div id="m-stat-offline" class="stat-num">0</div>
+            <div class="sub">Офлайн</div>
+          </div>
+        </div>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="title">Топ исполнителей</div>
+        <div id="m-stat-artists" class="sub">Пока нет данных — послушайте несколько треков.</div>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="title">Топ треков</div>
+        <div id="m-stat-tracks" class="sub">Пока нет данных.</div>
       </div>
     </section>
 
@@ -430,6 +517,20 @@
       </button>
     </div>
   </footer>
+
+  <div id="m-pl-modal" class="modal-bg hidden">
+    <div class="modal-box">
+      <div class="row">
+        <div id="m-pl-modal-title" class="title">Добавить в плейлист</div>
+        <button id="m-pl-modal-close" class="btn">✕</button>
+      </div>
+      <div id="m-pl-modal-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+      <div class="row" style="gap:6px;">
+        <input id="m-pl-new-name" type="text" class="input" placeholder="Новый плейлист..." style="flex:1;" />
+        <button id="m-pl-create-add" class="btn primary">Создать</button>
+      </div>
+    </div>
+  </div>
 
   <div id="m-toast" class="toast hidden"></div>
   <script src="./i18n.js"></script>
