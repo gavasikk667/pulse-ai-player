@@ -20,12 +20,17 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
@@ -180,6 +185,213 @@ public class MainActivity extends BridgeActivity {
 
     private class PulseMediaBridge {
         private volatile String cachedVisitorData = "";
+        private volatile String cachedScClientId = "";
+
+        private String fetchSoundCloudClientId(boolean forceRefresh) throws Exception {
+            if (!forceRefresh && cachedScClientId != null && !cachedScClientId.isEmpty()) {
+                return cachedScClientId;
+            }
+            String html = new String(fetchBytesFollowRedirects("https://soundcloud.com/", 2 * 1024 * 1024), StandardCharsets.UTF_8);
+            Matcher m = Pattern.compile("https://a-v2\\.sndcdn\\.com/assets/[^\"]+\\.js").matcher(html);
+            List<String> scripts = new ArrayList<>();
+            while (m.find()) {
+                scripts.add(m.group());
+            }
+            Pattern cidPat = Pattern.compile("client_id:\"([A-Za-z0-9]{20,40})\"");
+            int startIdx = Math.max(0, scripts.size() - 8);
+            for (int i = scripts.size() - 1; i >= startIdx; i--) {
+                try {
+                    String js = new String(fetchBytesFollowRedirects(scripts.get(i), 4 * 1024 * 1024), StandardCharsets.UTF_8);
+                    Matcher cm = cidPat.matcher(js);
+                    if (cm.find()) {
+                        cachedScClientId = cm.group(1);
+                        return cachedScClientId;
+                    }
+                } catch (Exception ignored) {}
+            }
+            throw new RuntimeException("SoundCloud client_id not found");
+        }
+
+        private JSONObject pickSoundCloudTranscoding(JSONArray transcodings) {
+            if (transcodings == null) return null;
+            JSONObject progressive = null;
+            JSONObject mp4Hls = null;
+            JSONObject mp3Hls = null;
+            for (int i = 0; i < transcodings.length(); i++) {
+                JSONObject tc = transcodings.optJSONObject(i);
+                if (tc == null) continue;
+                JSONObject fmt = tc.optJSONObject("format");
+                if (fmt == null) continue;
+                String proto = fmt.optString("protocol", "");
+                String mime = fmt.optString("mime_type", "");
+                if ("progressive".equals(proto) && progressive == null) {
+                    progressive = tc;
+                } else if ("hls".equals(proto) && mime.contains("mp4") && mp4Hls == null) {
+                    mp4Hls = tc;
+                } else if ("hls".equals(proto) && mime.contains("mpeg") && !mime.contains("mpegurl") && mp3Hls == null) {
+                    mp3Hls = tc;
+                }
+            }
+            if (progressive != null) return progressive;
+            if (mp4Hls != null) return mp4Hls;
+            return mp3Hls;
+        }
+
+        @JavascriptInterface
+        public String searchSoundCloud(String query, int limit) {
+            try {
+                if (query == null || query.trim().isEmpty()) {
+                    return "{\"ok\":true,\"tracks\":[]}";
+                }
+                int maxRes = Math.max(1, Math.min(limit <= 0 ? 15 : limit, 25));
+                String cid = fetchSoundCloudClientId(false);
+                String qEnc = URLEncoder.encode(query.trim(), "UTF-8");
+                String apiUrl = "https://api-v2.soundcloud.com/search/tracks?q=" + qEnc + "&client_id=" + cid + "&limit=" + maxRes;
+                byte[] rawBytes;
+                try {
+                    rawBytes = fetchBytesFollowRedirects(apiUrl, MAX_JSON_BYTES);
+                } catch (Exception e) {
+                    cid = fetchSoundCloudClientId(true);
+                    apiUrl = "https://api-v2.soundcloud.com/search/tracks?q=" + qEnc + "&client_id=" + cid + "&limit=" + maxRes;
+                    rawBytes = fetchBytesFollowRedirects(apiUrl, MAX_JSON_BYTES);
+                }
+                JSONObject root = new JSONObject(new String(rawBytes, StandardCharsets.UTF_8));
+                JSONArray col = root.optJSONArray("collection");
+                JSONArray tracks = new JSONArray();
+                if (col != null) {
+                    for (int i = 0; i < col.length() && tracks.length() < maxRes; i++) {
+                        JSONObject item = col.optJSONObject(i);
+                        if (item == null) continue;
+                        long scId = item.optLong("id", 0);
+                        if (scId <= 0) continue;
+                        int durSec = (int) (item.optLong("duration", 0) / 1000L);
+                        if (durSec < 20) continue;
+                        String title = item.optString("title", "").trim();
+                        JSONObject user = item.optJSONObject("user");
+                        String artist = user != null ? user.optString("username", "").trim() : "";
+                        String art = item.optString("artwork_url", "");
+                        if (art.isEmpty() && user != null) {
+                            art = user.optString("avatar_url", "");
+                        }
+                        if (!art.isEmpty()) {
+                            art = art.replace("-large.", "-t500x500.");
+                        }
+                        JSONObject media = item.optJSONObject("media");
+                        JSONObject tc = pickSoundCloudTranscoding(media != null ? media.optJSONArray("transcodings") : null);
+                        if (tc == null) continue;
+
+                        JSONObject tr = new JSONObject();
+                        tr.put("id", "soundcloud:" + scId);
+                        tr.put("source", "soundcloud");
+                        tr.put("sc_id", String.valueOf(scId));
+                        tr.put("title", title);
+                        tr.put("artist", artist);
+                        tr.put("duration", durSec);
+                        tr.put("cover_url", art);
+                        tr.put("sc_transcoding_url", tc.optString("url", ""));
+                        tr.put("sc_auth", item.optString("track_authorization", ""));
+                        tracks.put(tr);
+                    }
+                }
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("tracks", tracks);
+                return out.toString();
+            } catch (Exception e) {
+                return buildErrorJson(e.getMessage() != null ? e.getMessage() : "SoundCloud search failed");
+            }
+        }
+
+        @JavascriptInterface
+        public String downloadSoundCloudAudioBase64(String scIdRaw, String transcodingUrl, String trackAuth) {
+            try {
+                String scId = scIdRaw != null ? scIdRaw.replace("soundcloud:", "").trim() : "";
+                if (!scId.matches("^[0-9]{4,20}$")) {
+                    throw new IllegalArgumentException("Invalid SoundCloud track ID");
+                }
+                String cid = fetchSoundCloudClientId(false);
+                String tcUrl = transcodingUrl != null ? transcodingUrl.trim() : "";
+                String ta = trackAuth != null ? trackAuth.trim() : "";
+                String mimeOut = "audio/mp4";
+                boolean isHls = true;
+
+                if (tcUrl.isEmpty()) {
+                    String metaUrl = "https://api-v2.soundcloud.com/tracks/" + scId + "?client_id=" + cid;
+                    JSONObject item = new JSONObject(new String(fetchBytesFollowRedirects(metaUrl, MAX_JSON_BYTES), StandardCharsets.UTF_8));
+                    ta = item.optString("track_authorization", "");
+                    JSONObject media = item.optJSONObject("media");
+                    JSONObject tc = pickSoundCloudTranscoding(media != null ? media.optJSONArray("transcodings") : null);
+                    if (tc == null) throw new RuntimeException("No SoundCloud stream available");
+                    tcUrl = tc.optString("url", "");
+                    JSONObject fmt = tc.optJSONObject("format");
+                    if (fmt != null) {
+                        isHls = "hls".equals(fmt.optString("protocol", "hls"));
+                        String m = fmt.optString("mime_type", "");
+                        mimeOut = m.contains("mpeg") ? "audio/mpeg" : "audio/mp4";
+                    }
+                } else {
+                    isHls = tcUrl.contains("/hls");
+                    mimeOut = tcUrl.contains("mpeg") ? "audio/mpeg" : "audio/mp4";
+                }
+
+                String sep = tcUrl.contains("?") ? "&" : "?";
+                String resolveUrl = tcUrl + sep + "client_id=" + cid + (ta.isEmpty() ? "" : "&track_authorization=" + URLEncoder.encode(ta, "UTF-8"));
+                JSONObject resJson = new JSONObject(new String(fetchBytesFollowRedirects(resolveUrl, 512 * 1024), StandardCharsets.UTF_8));
+                String streamUrl = resJson.optString("url", "");
+                if (streamUrl.isEmpty()) throw new RuntimeException("SoundCloud stream URL empty");
+
+                byte[] audioBytes;
+                if (!isHls) {
+                    audioBytes = fetchBytesFollowRedirects(streamUrl, MAX_AUDIO_BYTES);
+                } else {
+                    String m3u8 = new String(fetchBytesFollowRedirects(streamUrl, 2 * 1024 * 1024), StandardCharsets.UTF_8);
+                    List<String> segUrls = new ArrayList<>();
+                    Matcher initM = Pattern.compile("#EXT-X-MAP:URI=\"([^\"]+)\"").matcher(m3u8);
+                    if (initM.find()) {
+                        segUrls.add(initM.group(1));
+                    }
+                    for (String line : m3u8.split("\\r?\\n")) {
+                        String trimmed = line.trim();
+                        if (trimmed.startsWith("https://")) {
+                            segUrls.add(trimmed);
+                        }
+                    }
+                    if (segUrls.isEmpty()) throw new RuntimeException("Empty SoundCloud HLS playlist");
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream(2 * 1024 * 1024);
+                    for (String seg : segUrls) {
+                        byte[] part = fetchBytesFollowRedirects(seg, 4 * 1024 * 1024);
+                        bos.write(part);
+                        if (bos.size() > MAX_AUDIO_BYTES) {
+                            throw new RuntimeException("File exceeds safety size limit");
+                        }
+                    }
+                    audioBytes = bos.toByteArray();
+                }
+
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("mime", mimeOut);
+                out.put("b64", Base64.encodeToString(audioBytes, Base64.NO_WRAP));
+                return out.toString();
+            } catch (Exception e) {
+                return buildErrorJson(e.getMessage() != null ? e.getMessage() : "SoundCloud download failed");
+            }
+        }
+
+        @JavascriptInterface
+        public String downloadImageBase64(String urlStr) {
+            try {
+                if (urlStr == null || !urlStr.startsWith("https://")) return "{\"ok\":false}";
+                byte[] img = fetchBytesFollowRedirects(urlStr, MAX_COVER_BYTES);
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("mime", "image/jpeg");
+                out.put("b64", Base64.encodeToString(img, Base64.NO_WRAP));
+                return out.toString();
+            } catch (Exception e) {
+                return "{\"ok\":false}";
+            }
+        }
 
         private JSONObject buildVisionOsClient(String visitorData) throws Exception {
             JSONObject client = new JSONObject();

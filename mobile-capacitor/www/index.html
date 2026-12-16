@@ -351,7 +351,12 @@
           <input id="m-yt-search" type="text" class="input" placeholder="Трек или исполнитель..." style="flex:1;" />
           <button id="m-btn-yt-search" class="btn primary">Найти</button>
         </div>
-        <div class="sub">Поиск музыки YouTube · Авто-караоке Hub и LRCLIB</div>
+        <div class="mood-chips" id="m-search-source-chips">
+          <button type="button" class="mood-chip active" data-source="all">Везде</button>
+          <button type="button" class="mood-chip" data-source="youtube">YouTube</button>
+          <button type="button" class="mood-chip" data-source="soundcloud">SoundCloud</button>
+        </div>
+        <div class="sub">YouTube + SoundCloud · Авто-караоке Hub и LRCLIB</div>
       </div>
       <div id="m-yt-results"></div>
     </section>

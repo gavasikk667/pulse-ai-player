@@ -517,6 +517,7 @@
     let audioSrc = track.audio_url ? await resolveOfflineBlobUrl(track.audio_url) : null;
     if (!audioSrc) {
       const ytId = extractYtId(track.id);
+      const scId = extractScId(track.id);
       if (ytId && window.PulseMediaBridge && typeof window.PulseMediaBridge.downloadYouTubeAudioBase64 === "function") {
         toast(`Загружаю «${track.title}»...`);
         await new Promise((r) => setTimeout(r, 25));
@@ -527,6 +528,24 @@
           audioSrc = URL.createObjectURL(blob);
         } catch (e) {
           toast(`Ошибка загрузки трека: ${e.message}`);
+          return;
+        }
+      } else if (scId && window.PulseMediaBridge && typeof window.PulseMediaBridge.downloadSoundCloudAudioBase64 === "function") {
+        toast(`Загружаю из SoundCloud «${track.title}»...`);
+        await new Promise((r) => setTimeout(r, 25));
+        try {
+          const res = JSON.parse(
+            window.PulseMediaBridge.downloadSoundCloudAudioBase64(
+              scId,
+              track.sc_transcoding_url || "",
+              track.sc_auth || ""
+            )
+          );
+          if (!res.ok || !res.b64) throw new Error(res.error || "Не удалось загрузить трек SoundCloud");
+          const blob = b64ToBlob(res.b64, res.mime || "audio/mp4");
+          audioSrc = URL.createObjectURL(blob);
+        } catch (e) {
+          toast(`Ошибка SoundCloud: ${e.message}`);
           return;
         }
       } else if (ytId && state.pcUrl) {
@@ -1574,6 +1593,14 @@
     return "";
   }
 
+  function extractScId(trackId) {
+    if (trackId && trackId.startsWith("soundcloud:")) {
+      const id = trackId.slice(11).trim();
+      if (/^[0-9]{4,20}$/.test(id)) return id;
+    }
+    return "";
+  }
+
   async function playHubTrack(tr, ldata) {
     const localTr = state.tracksById[tr.track_id];
     if (localTr) {
@@ -1666,7 +1693,10 @@
 
   async function saveHubTrackOffline(tr, btnEl) {
     const ytId = extractYtId(tr.track_id);
-    const hasNative = ytId && window.PulseMediaBridge && typeof window.PulseMediaBridge.downloadYouTubeAudioBase64 === "function";
+    const scId = extractScId(tr.track_id);
+    const hasNativeYt = ytId && window.PulseMediaBridge && typeof window.PulseMediaBridge.downloadYouTubeAudioBase64 === "function";
+    const hasNativeSc = scId && window.PulseMediaBridge && typeof window.PulseMediaBridge.downloadSoundCloudAudioBase64 === "function";
+    const hasNative = Boolean(hasNativeYt || hasNativeSc);
 
     if (!hasNative && !state.pcUrl) {
       toast("Для сохранения в офлайн используйте приложение Pulse.apk или подключите ПК");
@@ -1686,8 +1716,7 @@
       let audioCacheKey = `/api/sync/file/audio/${tr.track_id.replace(/[^A-Za-z0-9_-]/g, "_")}.m4a`;
       let coverCacheKey = null;
 
-      if (hasNative) {
-        // Прямое скачивание на телефоне БЕЗ ПК!
+      if (hasNativeYt) {
         await new Promise((r) => setTimeout(r, 30));
         const res = JSON.parse(window.PulseMediaBridge.downloadYouTubeAudioBase64(ytId));
         if (!res.ok || !res.b64) throw new Error(res.error || "Ошибка скачивания аудио");
@@ -1707,6 +1736,34 @@
             );
           }
         } catch {}
+      } else if (hasNativeSc) {
+        await new Promise((r) => setTimeout(r, 30));
+        const res = JSON.parse(
+          window.PulseMediaBridge.downloadSoundCloudAudioBase64(
+            scId,
+            tr.sc_transcoding_url || "",
+            tr.sc_auth || ""
+          )
+        );
+        if (!res.ok || !res.b64) throw new Error(res.error || "Ошибка скачивания SoundCloud");
+        const audioBlob = b64ToBlob(res.b64, res.mime || "audio/mp4");
+        await mediaCache.put(
+          audioCacheKey,
+          new Response(audioBlob, { headers: { "Content-Type": res.mime || "audio/mp4" } })
+        );
+        if (tr.cover_url && typeof window.PulseMediaBridge.downloadImageBase64 === "function") {
+          try {
+            const covRes = JSON.parse(window.PulseMediaBridge.downloadImageBase64(tr.cover_url));
+            if (covRes.ok && covRes.b64) {
+              coverCacheKey = `/api/sync/file/covers/sc_${scId}.jpg`;
+              const covBlob = b64ToBlob(covRes.b64, "image/jpeg");
+              await mediaCache.put(
+                coverCacheKey,
+                new Response(covBlob, { headers: { "Content-Type": "image/jpeg" } })
+              );
+            }
+          } catch {}
+        }
       } else {
         const webUrl = buildTrackWebUrl(tr.track_id);
         if (!webUrl) throw new Error("Не удалось определить ссылку на трек");
@@ -1993,6 +2050,9 @@
         title: track.title,
         artist: track.artist,
         duration: track.duration || 0,
+        cover_url: track.cover_url || "",
+        sc_transcoding_url: track.sc_transcoding_url || "",
+        sc_auth: track.sc_auth || "",
       },
       btnEl
     );
@@ -2031,7 +2091,8 @@
       tEl.textContent = tr.title || tr.id;
       const aEl = document.createElement("div");
       aEl.className = "sub";
-      aEl.textContent = `${tr.artist || ""}${tr.duration ? " · " + fmt(tr.duration) : ""}`;
+      const srcTag = tr.id && tr.id.startsWith("soundcloud:") ? "SC · " : (tr.id && tr.id.startsWith("youtube:") ? "YT · " : "");
+      aEl.textContent = `${srcTag}${tr.artist || ""}${tr.duration ? " · " + fmt(tr.duration) : ""}`;
       info.appendChild(tEl);
       info.appendChild(aEl);
 
@@ -2086,7 +2147,19 @@
     });
   }
 
-  // --- Поиск YouTube прямо на Android ---
+  // --- Поиск YouTube + SoundCloud прямо на Android ---
+  let mobileSearchSource = "all";
+  document.querySelectorAll("#m-search-source-chips .mood-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      mobileSearchSource = chip.dataset.source || "all";
+      document.querySelectorAll("#m-search-source-chips .mood-chip").forEach((c) => {
+        c.classList.toggle("active", c === chip);
+      });
+      const q = (document.getElementById("m-yt-search")?.value || "").trim();
+      if (q) runMobileYouTubeSearch(q);
+    });
+  });
+
   async function runMobileYouTubeSearch(query) {
     const q = (query || "").trim();
     const box = document.getElementById("m-yt-results");
@@ -2097,18 +2170,46 @@
     const loadEl = document.createElement("div");
     loadEl.className = "sub";
     loadEl.style.padding = "12px 4px";
-    loadEl.textContent = "Ищу музыку на YouTube...";
+    loadEl.textContent =
+      mobileSearchSource === "soundcloud"
+        ? "Ищу в SoundCloud..."
+        : mobileSearchSource === "youtube"
+        ? "Ищу в YouTube..."
+        : "Ищу в YouTube и SoundCloud...";
     box.appendChild(loadEl);
     await new Promise((r) => setTimeout(r, 25));
 
     try {
       let tracks = [];
-      if (window.PulseMediaBridge && typeof window.PulseMediaBridge.searchYouTube === "function") {
-        const res = JSON.parse(window.PulseMediaBridge.searchYouTube(q, 15));
-        if (!res.ok) throw new Error(res.error || "Ошибка поиска");
-        tracks = Array.isArray(res.tracks) ? res.tracks : [];
+      const hasYt = Boolean(window.PulseMediaBridge && typeof window.PulseMediaBridge.searchYouTube === "function");
+      const hasSc = Boolean(window.PulseMediaBridge && typeof window.PulseMediaBridge.searchSoundCloud === "function");
+
+      if (hasYt || hasSc) {
+        const ytList = [];
+        const scList = [];
+        if ((mobileSearchSource === "youtube" || mobileSearchSource === "all") && hasYt) {
+          try {
+            const res = JSON.parse(window.PulseMediaBridge.searchYouTube(q, mobileSearchSource === "all" ? 10 : 15));
+            if (res.ok && Array.isArray(res.tracks)) ytList.push(...res.tracks);
+          } catch {}
+        }
+        if ((mobileSearchSource === "soundcloud" || mobileSearchSource === "all") && hasSc) {
+          try {
+            const res = JSON.parse(window.PulseMediaBridge.searchSoundCloud(q, mobileSearchSource === "all" ? 10 : 15));
+            if (res.ok && Array.isArray(res.tracks)) scList.push(...res.tracks);
+          } catch {}
+        }
+        if (mobileSearchSource === "all") {
+          const maxLen = Math.max(ytList.length, scList.length);
+          for (let i = 0; i < maxLen; i++) {
+            if (ytList[i]) tracks.push(ytList[i]);
+            if (scList[i]) tracks.push(scList[i]);
+          }
+        } else {
+          tracks = mobileSearchSource === "soundcloud" ? scList : ytList;
+        }
       } else if (state.pcUrl) {
-        const data = await pcRequestJson("GET", `/api/search?q=${encodeURIComponent(q)}&source=youtube&limit=15`);
+        const data = await pcRequestJson("GET", `/api/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(mobileSearchSource)}&limit=15`);
         tracks = (data.tracks || []).map((t) => ({
           id: t.id,
           title: t.title,
@@ -2117,7 +2218,7 @@
           cover_url: t.thumbnail || buildTrackThumbUrl(t.id),
         }));
       } else {
-        throw new Error("Поиск YouTube работает в приложении Pulse.apk или при подключённом ПК");
+        throw new Error("Поиск работает в приложении Pulse.apk или при подключённом ПК");
       }
       renderStandaloneTrackList(box, tracks);
     } catch (e) {
