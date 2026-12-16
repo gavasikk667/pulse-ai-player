@@ -239,6 +239,7 @@ class SettingsUpdate(BaseModel):
     api_base_url: str | None = None
     api_key: str | None = None
     api_model: str | None = None
+    whisper_model: str | None = None
 
 
 class AIRecommendRequest(BaseModel):

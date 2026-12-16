@@ -32,6 +32,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "api_model": "llama-3.3-70b-versatile",
     "lan_sync_enabled": "0",
     "sync_token": "",
+    "whisper_model": "auto",
 }
 
 LYRICS_PRIORITY = {
