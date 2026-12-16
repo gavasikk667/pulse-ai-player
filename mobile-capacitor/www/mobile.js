@@ -437,7 +437,10 @@
           state.tracksById[track.id] = track;
           idbPut(STORE_TRACKS, track).catch(() => {});
         }
-        if (state.queue[state.currentIndex]?.id === track.id) renderKaraoke(track);
+        if (state.queue[state.currentIndex]?.id === track.id) {
+          renderKaraoke(track);
+          renderZenOverlay(track);
+        }
         return;
       }
     } catch {}
@@ -498,6 +501,7 @@
     }
 
     renderKaraoke(track);
+    renderZenOverlay(track);
     autoFetchLyricsForTrack(track);
     updateMediaSession(track, resolvedCover);
     updateMobileReactionButtons();
@@ -560,11 +564,15 @@
 
   audio.addEventListener("playing", () => {
     document.getElementById("m-play").innerHTML = ICON_PAUSE;
+    const zp = document.getElementById("m-zen-play");
+    if (zp) zp.innerHTML = ICON_PAUSE;
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
     updateMobilePositionState();
   });
   audio.addEventListener("pause", () => {
     document.getElementById("m-play").innerHTML = ICON_PLAY;
+    const zp = document.getElementById("m-zen-play");
+    if (zp) zp.innerHTML = ICON_PLAY;
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
     updateMobilePositionState();
   });
@@ -695,6 +703,16 @@
     });
     if (idx >= 0 && nodes[idx]) {
       nodes[idx].scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    const zNodes = document.querySelectorAll("#m-zen-lyrics .zen-line");
+    if (zNodes.length) {
+      zNodes.forEach((n, i) => {
+        n.className = i === idx ? "zen-line active" : i < idx ? "zen-line past" : "zen-line";
+      });
+      const zOverlay = document.getElementById("m-zen-overlay");
+      if (idx >= 0 && zNodes[idx] && zOverlay && !zOverlay.classList.contains("hidden")) {
+        zNodes[idx].scrollIntoView({ behavior: "smooth", block: "center" });
+      }
     }
   }
 
@@ -2301,6 +2319,147 @@
     renderMobileStats();
     toast("Статистика сброшена");
   });
+
+  // --- Полноэкранный режим Zen / TikTok (обложка + визуализатор + караоке) ---
+  let zenVizRaf = null;
+
+  function renderZenOverlay(track) {
+    const tr = track || state.queue[state.currentIndex];
+    const tEl = document.getElementById("m-zen-title");
+    const aEl = document.getElementById("m-zen-artist");
+    const cEl = document.getElementById("m-zen-cover");
+    const phEl = document.getElementById("m-zen-cover-ph");
+    const lBox = document.getElementById("m-zen-lyrics");
+    if (!tEl || !lBox) return;
+
+    tEl.textContent = tr ? (tr.title || "Нет трека") : "Нет активного трека";
+    if (aEl) aEl.textContent = tr ? (tr.artist || "") : "";
+
+    if (cEl && phEl) {
+      const miniCov = document.getElementById("m-cover");
+      const src = (miniCov && !miniCov.classList.contains("hidden") && miniCov.src) ? miniCov.src : (tr?.cover_url || "");
+      if (src) {
+        cEl.src = src;
+        cEl.classList.remove("hidden");
+        phEl.classList.add("hidden");
+      } else {
+        cEl.classList.add("hidden");
+        phEl.classList.remove("hidden");
+      }
+    }
+
+    lBox.textContent = "";
+    const isSynced = tr && (tr.lyrics_type === "ai_synced" || tr.lyrics_type === "lrc_synced") && Array.isArray(tr.lyrics_data) && tr.lyrics_data.length;
+    if (isSynced) {
+      tr.lyrics_data.forEach((ln, i) => {
+        const b = document.createElement("button");
+        b.className = i === state.activeLineIdx ? "zen-line active" : i < state.activeLineIdx ? "zen-line past" : "zen-line";
+        b.textContent = ln.text;
+        if (ln.tr) {
+          const sp = document.createElement("span");
+          sp.className = "lyric-tr";
+          sp.textContent = ln.tr;
+          b.appendChild(sp);
+        }
+        b.addEventListener("click", () => {
+          audio.currentTime = Math.max(0, ln.time - state.offsetSec);
+          if (audio.paused) audio.play().catch(() => {});
+        });
+        lBox.appendChild(b);
+      });
+    } else if (tr && tr.lyrics_type === "genius_plain" && tr.lyrics_data) {
+      const pre = document.createElement("div");
+      pre.className = "zen-line active";
+      pre.style.whiteSpace = "pre-wrap";
+      pre.style.fontSize = "15px";
+      pre.textContent = String(tr.lyrics_data);
+      lBox.appendChild(pre);
+    } else {
+      const empty = document.createElement("div");
+      empty.className = "sub";
+      empty.textContent = "Текст караоке отсутствует";
+      lBox.appendChild(empty);
+    }
+  }
+
+  function startZenVisualizer() {
+    const canvas = document.getElementById("m-zen-viz");
+    const overlay = document.getElementById("m-zen-overlay");
+    if (!canvas || !overlay) return;
+    const ctx = canvas.getContext("2d");
+    const bars = 32;
+    const draw = () => {
+      if (overlay.classList.contains("hidden")) {
+        zenVizRaf = null;
+        return;
+      }
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const data = typeof audio.getFrequencyData === "function" ? audio.getFrequencyData() : null;
+      const w = canvas.width;
+      const h = canvas.height;
+      const gap = 3;
+      const barW = Math.max(2, (w - gap * (bars - 1)) / bars);
+      ctx.fillStyle = "#e8e8e8";
+      const mid = h / 2;
+      for (let i = 0; i < bars; i++) {
+        // Симметричная волна от центра (как в полноэкранном режиме ПК)
+        const dist = Math.abs(i - (bars - 1) / 2) / ((bars - 1) / 2);
+        const bin = Math.min(data ? data.length - 1 : 0, Math.floor(dist * 24) + 1);
+        const raw = data && !audio.paused ? data[bin] / 255 : 0.08;
+        const barH = Math.max(3, Math.round(raw * (h - 4) * (1 - dist * 0.35)));
+        const x = i * (barW + gap);
+        ctx.fillRect(x, mid - barH / 2, barW, barH);
+      }
+      zenVizRaf = requestAnimationFrame(draw);
+    };
+    if (!zenVizRaf) zenVizRaf = requestAnimationFrame(draw);
+  }
+
+  function openZenOverlay() {
+    const overlay = document.getElementById("m-zen-overlay");
+    if (!overlay) return;
+    overlay.classList.remove("hidden");
+    overlay.classList.remove("clean-mode");
+    const zp = document.getElementById("m-zen-play");
+    if (zp) zp.innerHTML = audio.paused ? ICON_PLAY : ICON_PAUSE;
+    renderZenOverlay(state.queue[state.currentIndex]);
+    startZenVisualizer();
+  }
+
+  function closeZenOverlay() {
+    const overlay = document.getElementById("m-zen-overlay");
+    if (!overlay) return;
+    overlay.classList.add("hidden");
+    overlay.classList.remove("clean-mode");
+    if (zenVizRaf) {
+      cancelAnimationFrame(zenVizRaf);
+      zenVizRaf = null;
+    }
+  }
+
+  document.getElementById("m-btn-zen-open")?.addEventListener("click", openZenOverlay);
+  document.getElementById("m-title")?.addEventListener("click", openZenOverlay);
+  document.getElementById("m-cover")?.addEventListener("click", openZenOverlay);
+  document.getElementById("m-zen-close")?.addEventListener("click", closeZenOverlay);
+  document.getElementById("m-zen-clean-btn")?.addEventListener("click", () => {
+    const ov = document.getElementById("m-zen-overlay");
+    if (!ov) return;
+    ov.classList.add("clean-mode");
+    toast("Нажмите на обложку, чтобы вернуть кнопки");
+  });
+  document.getElementById("m-zen-cover-wrap")?.addEventListener("click", () => {
+    const ov = document.getElementById("m-zen-overlay");
+    if (ov && ov.classList.contains("clean-mode")) {
+      ov.classList.remove("clean-mode");
+    }
+  });
+  document.getElementById("m-zen-play")?.addEventListener("click", () => {
+    if (!state.queue.length) return;
+    if (audio.paused) audio.play().catch(() => {});
+    else audio.pause();
+  });
+  document.getElementById("m-zen-prev")?.addEventListener("click", () => playPrev());
+  document.getElementById("m-zen-next")?.addEventListener("click", () => playNext(false));
 
   // Старт
   loadFromIndexedDB().then(() => {
