@@ -227,6 +227,56 @@ _NON_MUSIC_KEYWORDS = (
 )
 
 
+_YT_REUPLOADER_CHANNEL_KW = (
+    "hypertunes",
+    "7clouds",
+    "unique vibes",
+    "syrebralvibes",
+    "shadow music",
+    "vibe music",
+    "superb lyrics",
+    "chilltracks",
+    "lyrics",
+    "lyric video",
+    "nightcore",
+    "slowed",
+    "sped up",
+    "speed up",
+    "bass boosted",
+    "8d audio",
+    "tiktok",
+)
+
+
+def _is_youtube_reuploader(title: str, artist: str, query_lower: str) -> bool:
+    """Отсекает фейковые/перезалитые треки от ноунейм-каналов (только для YouTube, не SoundCloud)."""
+    t_low = title.lower()
+    a_low = artist.lower().strip()
+    if a_low.endswith("- topic") or "vevo" in a_low:
+        return False
+
+    # 1. Известные каналы-перезаливщики и lyric-каналы
+    if any(kw in a_low for kw in _YT_REUPLOADER_CHANNEL_KW):
+        if not any(kw in query_lower for kw in _YT_REUPLOADER_CHANNEL_KW):
+            return True
+
+    # 2. В названии "(Lyrics)" / "[Lyrics]" и канал не совпадает с исполнителем из названия
+    if re.search(r"[\(\[\|]\s*lyrics?\s*[\)\]\s]*$", t_low) or "(lyrics)" in t_low or "[lyrics]" in t_low:
+        if "lyrics" not in query_lower:
+            a_norm = re.sub(r"[^a-zа-яё0-9]+", "", a_low)
+            t_norm = re.sub(r"[^a-zа-яё0-9]+", "", t_low)
+            if a_norm and a_norm not in t_norm:
+                return True
+
+    # 3. Незапрошенные slowed / sped up / nightcore / cover / mashup / 8D перезаливы
+    bootleg_tags = ("slowed", "sped up", "speed up", "nightcore", "8d audio", "mashup", "cover by", "кавер")
+    for tag in bootleg_tags:
+        if tag in t_low and tag not in query_lower:
+            return True
+
+    return False
+
+
 def _normalize_entry(entry: dict[str, Any], source: str, raw_query: str = "") -> dict[str, Any] | None:
     if not entry:
         return None
@@ -274,6 +324,10 @@ def _normalize_entry(entry: dict[str, Any], source: str, raw_query: str = "") ->
     if any(bad in combined_lower for bad in _NON_MUSIC_KEYWORDS):
         if not any(bad in q_lower for bad in _NON_MUSIC_KEYWORDS):
             return None
+
+    # Только для YouTube: убираем перезаливы от ноунейм-каналов (HyperTunes, lyric-каналы, бутлеги)
+    if source == "youtube" and _is_youtube_reuploader(title, artist, q_lower):
+        return None
     track_id = f"{source}:{raw_id}" if raw_id else f"{source}:{abs(hash(webpage_url))}"
 
     return {
@@ -321,14 +375,25 @@ def _search_sync(query: str, source: str, limit: int, proxy: str) -> list[dict[s
     def _music_rank_score(tr: dict[str, Any]) -> int:
         title_raw = str(tr.get("title") or "")
         title_l = title_raw.lower()
-        artist_l = str(tr.get("artist") or "").lower()
+        artist_l = str(tr.get("artist") or "").lower().strip()
         score = 0
+        # Официальные авто-каналы YouTube Music (- Topic) и VEVO всегда в приоритете
         if artist_l.endswith("- topic") or "vevo" in artist_l:
-            score += 6
-        if any(k in title_l for k in ("official audio", "lyric video", "lyrics", "official video", "visualizer", "audio")):
+            score += 12
+        # Если имя канала совпадает с артистом в названии или запросе — это оригинальный автор
+        a_norm = re.sub(r"[^a-zа-яё0-9]+", "", artist_l.replace("- topic", ""))
+        t_norm = re.sub(r"[^a-zа-яё0-9]+", "", title_l)
+        q_norm = re.sub(r"[^a-zа-яё0-9]+", "", q_low)
+        if a_norm and len(a_norm) >= 3 and (a_norm in t_norm or a_norm in q_norm):
+            score += 8
+        elif " - " in title_raw or " — " in title_raw or " – " in title_raw:
+            # В названии «Артист - Трек», но канал-заливщик вообще не совпадает с артистом -> понижаем ноунейм-перезалив
+            if not artist_l.endswith("- topic") and "vevo" not in artist_l:
+                score -= 7
+        if any(k in title_l for k in ("official audio", "official video", "official music video", "visualizer")):
             score += 4
         if " - " in title_raw or " — " in title_raw or " – " in title_raw:
-            score += 2
+            score += 1
         else:
             letters = [c for c in title_raw if c.isalpha()]
             if len(letters) >= 12 and all(c.isupper() for c in letters):

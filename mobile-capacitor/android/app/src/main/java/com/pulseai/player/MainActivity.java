@@ -405,7 +405,7 @@ public class MainActivity extends BridgeActivity {
             return sb.toString().trim();
         }
 
-        private boolean isNonMusicTitle(String titleLower) {
+        private boolean isNonMusicOrReuploader(String titleLower, String channelLower, String queryLower) {
             String[] bad = {
                 "реакция", "reaction", "реакт", "подкаст", "podcast", "интервью", "interview",
                 "обзор", "review", "влог", "vlog", "подписчики", "челлендж", "challenge",
@@ -414,7 +414,26 @@ public class MainActivity extends BridgeActivity {
                 "behind the scenes", "making of", "backstage", "реакции"
             };
             for (String b : bad) {
-                if (titleLower.contains(b)) return true;
+                if (titleLower.contains(b) || channelLower.contains(b)) return true;
+            }
+            if (channelLower.endsWith("- topic") || channelLower.contains("vevo")) {
+                return false;
+            }
+            String[] reupChannels = {
+                "hypertunes", "7clouds", "unique vibes", "syrebralvibes", "shadow music",
+                "vibe music", "superb lyrics", "lyrics", "nightcore", "slowed", "sped up", "tiktok"
+            };
+            for (String rc : reupChannels) {
+                if (channelLower.contains(rc) && !queryLower.contains(rc)) return true;
+            }
+            if ((titleLower.contains("(lyrics)") || titleLower.contains("[lyrics]")) && !queryLower.contains("lyrics")) {
+                String cNorm = channelLower.replaceAll("[^a-zа-яё0-9]+", "");
+                String tNorm = titleLower.replaceAll("[^a-zа-яё0-9]+", "");
+                if (!cNorm.isEmpty() && !tNorm.contains(cNorm)) return true;
+            }
+            String[] bootlegs = {"slowed", "sped up", "speed up", "nightcore", "8d audio", "mashup", "cover by", "кавер"};
+            for (String bl : bootlegs) {
+                if (titleLower.contains(bl) && !queryLower.contains(bl)) return true;
             }
             return false;
         }
@@ -483,7 +502,7 @@ public class MainActivity extends BridgeActivity {
                             String durStr = extractRunsText(vr.optJSONObject("lengthText"));
                             int durSec = parseDurationSec(durStr);
                             if (durSec < 45 || durSec > 540) continue;
-                            if (isNonMusicTitle(title.toLowerCase(Locale.ROOT))) continue;
+                            if (isNonMusicOrReuploader(title.toLowerCase(Locale.ROOT), artist.toLowerCase(Locale.ROOT), query.toLowerCase(Locale.ROOT))) continue;
 
                             JSONObject tr = new JSONObject();
                             tr.put("id", "youtube:" + vid);
