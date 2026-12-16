@@ -130,12 +130,58 @@
     });
   });
 
+  async function pcRequestJson(method, path, bodyObj = null) {
+    if (!state.pcUrl) throw new Error("Адрес ПК не указан");
+    const fullUrl = `${state.pcUrl}${path}`;
+    const tok = (localStorage.getItem(PC_TOKEN_KEY) || "").trim();
+    if (window.PulseLanBridge && typeof window.PulseLanBridge.requestJson === "function" && fullUrl.startsWith("https://")) {
+      applyNativeTlsPin();
+      const raw = window.PulseLanBridge.requestJson(method, fullUrl, tok, bodyObj ? JSON.stringify(bodyObj) : "");
+      const res = JSON.parse(raw);
+      if (!res.ok) {
+        throw new Error(res.error || `HTTP ${res.status || 0}`);
+      }
+      return res.body ? JSON.parse(res.body) : {};
+    }
+    const headers = { ...getPcAuthHeaders() };
+    const opts = { method, cache: "no-store", headers };
+    if (bodyObj !== null) {
+      headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(bodyObj);
+    }
+    const r = await fetch(fullUrl, opts);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  }
+
+  async function pcDownloadAsResponse(path) {
+    if (!state.pcUrl) throw new Error("Адрес ПК не указан");
+    const fullUrl = `${state.pcUrl}${path}`;
+    const tok = (localStorage.getItem(PC_TOKEN_KEY) || "").trim();
+    if (window.PulseLanBridge && typeof window.PulseLanBridge.downloadBase64 === "function" && fullUrl.startsWith("https://")) {
+      applyNativeTlsPin();
+      const res = JSON.parse(window.PulseLanBridge.downloadBase64(fullUrl, tok));
+      if (!res.ok || !res.b64) throw new Error(res.error || "Ошибка загрузки с ПК");
+      const mime = res.mime || "audio/mpeg";
+      const blob = b64ToBlob(res.b64, mime);
+      return new Response(blob, { status: 200, headers: { "Content-Type": mime } });
+    }
+    const r = await fetch(fullUrl, { headers: getPcAuthHeaders() });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r;
+  }
+
   async function checkPcConnection() {
     const dot = document.getElementById("net-dot");
     const txt = document.getElementById("net-text");
+    if (!state.pcUrl) {
+      dot.classList.remove("on");
+      txt.textContent = "Офлайн";
+      return false;
+    }
     try {
-      const r = await fetch(`${state.pcUrl}/api/health`, { cache: "no-store" });
-      if (r.ok) {
+      const data = await pcRequestJson("GET", "/api/health");
+      if (data && data.status === "ok") {
         dot.classList.add("on");
         txt.textContent = "ПК по Wi-Fi";
         return true;
@@ -1104,21 +1150,43 @@
   if (pcTokInput) pcTokInput.value = localStorage.getItem(PC_TOKEN_KEY) || "";
   if (pcPinInput) pcPinInput.value = localStorage.getItem(PC_PIN_KEY) || "";
 
-  document.getElementById("btn-save-pc-url").addEventListener("click", () => {
-    const v = document.getElementById("pc-url-input").value.trim().replace(/\/+$/, "");
-    const tok = (pcTokInput?.value || "").trim();
-    const pin = (pcPinInput?.value || "").trim().toUpperCase();
+  document.getElementById("btn-save-pc-url").addEventListener("click", async () => {
+    let rawUrl = document.getElementById("pc-url-input").value.trim();
+    let tok = (pcTokInput?.value || "").trim();
+    let pin = (pcPinInput?.value || "").trim().toUpperCase();
+
+    // Умный разбор полной ссылки сопряжения (https://IP:8766/mobile#token=...&pin=...)
+    if (rawUrl) {
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.hash && parsed.hash.length > 1) {
+          const hp = new URLSearchParams(parsed.hash.slice(1));
+          const hTok = (hp.get("token") || "").trim();
+          const hPin = (hp.get("pin") || "").trim().toUpperCase();
+          if (hTok && !tok) tok = hTok;
+          if (hPin && /^[0-9A-F]{64}$/.test(hPin) && !pin) pin = hPin;
+        }
+        rawUrl = parsed.origin;
+      } catch {}
+    }
+
+    const v = rawUrl.replace(/\/+$/, "");
     if (v) {
       state.pcUrl = v;
       localStorage.setItem(PC_URL_KEY, v);
+      document.getElementById("pc-url-input").value = v;
     }
-    if (tok) localStorage.setItem(PC_TOKEN_KEY, tok);
+    if (tok) {
+      localStorage.setItem(PC_TOKEN_KEY, tok);
+      if (pcTokInput) pcTokInput.value = tok;
+    }
     if (pin) {
       localStorage.setItem(PC_PIN_KEY, pin);
+      if (pcPinInput) pcPinInput.value = pin;
       applyNativeTlsPin();
     }
-    checkPcConnection();
-    toast("Настройки подключения к ПК сохранены");
+    const ok = await checkPcConnection();
+    toast(ok ? "ПК подключён по защищённому Wi-Fi!" : "Настройки сохранены (ПК пока недоступен — проверьте IP, токен и SHA-256 Pin)");
   });
 
   document.getElementById("btn-sync-all").addEventListener("click", async () => {
@@ -1127,6 +1195,11 @@
     const progText = document.getElementById("sync-progress-text");
     const progBar = document.getElementById("sync-progress-bar");
     const summary = document.getElementById("sync-summary");
+
+    if (!state.pcUrl) {
+      toast("Укажите адрес ПК (например, https://192.168.1.50:8766) и нажмите «Сохранить».");
+      return;
+    }
 
     btn.disabled = true;
     prog.classList.remove("hidden");
@@ -1140,14 +1213,10 @@
       if (pendingFb.reactions.length || pendingFb.events.length || playedWave.length) {
         progText.textContent = "Отправка лайков и обновление «Моей волны» на ПК...";
         try {
-          await fetch(`${state.pcUrl}/api/sync/feedback`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", ...getPcAuthHeaders() },
-            body: JSON.stringify({
-              reactions: pendingFb.reactions,
-              events: pendingFb.events,
-              played_wave_ids: playedWave,
-            }),
+          await pcRequestJson("POST", "/api/sync/feedback", {
+            reactions: pendingFb.reactions,
+            events: pendingFb.events,
+            played_wave_ids: playedWave,
           });
           localStorage.removeItem(PENDING_FEEDBACK_KEY);
           localStorage.removeItem(PLAYED_WAVE_KEY);
@@ -1155,12 +1224,7 @@
       }
 
       progText.textContent = "Запрос манифеста с ПК...";
-      const resp = await fetch(`${state.pcUrl}/api/sync/manifest`, {
-        cache: "no-store",
-        headers: getPcAuthHeaders(),
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const manifest = await resp.json();
+      const manifest = await pcRequestJson("GET", "/api/sync/manifest");
       if (manifest.reactions && typeof manifest.reactions === "object") {
         state.reactions = { ...state.reactions, ...manifest.reactions };
         localStorage.setItem(REACTIONS_KEY, JSON.stringify(state.reactions));
@@ -1193,16 +1257,14 @@
         const isUpdated = !localTr || localTr.updated_at !== tr.updated_at;
 
         if (!hasAudioInCache) {
-          const audioResp = await fetch(`${state.pcUrl}${tr.audio_url}`, { headers: getPcAuthHeaders() });
-          if (audioResp.ok) {
-            await mediaCache.put(tr.audio_url, audioResp);
-            downloadedFiles += 1;
-          }
+          const audioResp = await pcDownloadAsResponse(tr.audio_url);
+          await mediaCache.put(tr.audio_url, audioResp);
+          downloadedFiles += 1;
         }
         if (tr.cover_url && !hasCoverInCache) {
           try {
-            const covResp = await fetch(`${state.pcUrl}${tr.cover_url}`, { headers: getPcAuthHeaders() });
-            if (covResp.ok) await mediaCache.put(tr.cover_url, covResp);
+            const covResp = await pcDownloadAsResponse(tr.cover_url);
+            await mediaCache.put(tr.cover_url, covResp);
           } catch {}
         }
         if (isUpdated || !localTr) {
@@ -1260,12 +1322,7 @@
     } catch {}
     // 2. Fallback через прокси ПК по Wi-Fi (работает даже без VPN на телефоне!)
     if (state.pcUrl) {
-      const resp = await fetch(`${state.pcUrl}${pathAndQuery}`, {
-        headers: getPcAuthHeaders(),
-        cache: "no-store",
-      });
-      if (resp.ok) return await resp.json();
-      throw new Error(`PC proxy HTTP ${resp.status}`);
+      return await pcRequestJson("GET", pathAndQuery);
     }
     throw new Error("Нет связи с Hub (включите VPN или подключите ПК по Wi-Fi)");
   }
@@ -1344,7 +1401,8 @@
         toast("Играет с караоке из Hub!");
         return;
       } catch (e) {
-        toast(`Ошибка прямого потока: ${e.message}`);
+        toast(`Ошибка загрузки трека: ${e.message}`);
+        return;
       }
     }
 
@@ -1432,29 +1490,22 @@
       } else {
         const webUrl = buildTrackWebUrl(tr.track_id);
         if (!webUrl) throw new Error("Не удалось определить ссылку на трек");
-        const prepResp = await fetch(`${state.pcUrl}/api/sync/prepare-track`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...getPcAuthHeaders() },
-          body: JSON.stringify({
-            id: tr.track_id,
-            title: tr.title || tr.track_id,
-            artist: tr.artist || "",
-            duration: tr.duration || 0,
-            webpage_url: webUrl,
-            thumbnail: buildTrackThumbUrl(tr.track_id),
-          }),
+        const prep = await pcRequestJson("POST", "/api/sync/prepare-track", {
+          id: tr.track_id,
+          title: tr.title || tr.track_id,
+          artist: tr.artist || "",
+          duration: tr.duration || 0,
+          webpage_url: webUrl,
+          thumbnail: buildTrackThumbUrl(tr.track_id),
         });
-        if (!prepResp.ok) throw new Error(`HTTP ${prepResp.status}`);
-        const prep = await prepResp.json();
         audioCacheKey = prep.audio_url;
-        const audioResp = await fetch(`${state.pcUrl}${prep.audio_url}`, { headers: getPcAuthHeaders() });
-        if (!audioResp.ok) throw new Error(`Audio HTTP ${audioResp.status}`);
+        const audioResp = await pcDownloadAsResponse(prep.audio_url);
         await mediaCache.put(audioCacheKey, audioResp);
         if (prep.cover_url) {
           coverCacheKey = prep.cover_url;
           try {
-            const covResp = await fetch(`${state.pcUrl}${prep.cover_url}`, { headers: getPcAuthHeaders() });
-            if (covResp.ok) await mediaCache.put(coverCacheKey, covResp);
+            const covResp = await pcDownloadAsResponse(prep.cover_url);
+            await mediaCache.put(coverCacheKey, covResp);
           } catch {}
         }
       }

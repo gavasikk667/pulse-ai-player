@@ -19,17 +19,31 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.Locale;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final String PREFS_NAME = "pulse_tls_prefs";
     private static final String KEY_PIN_SHA256 = "pc_tls_pin_sha256";
-    private static final String YT_IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    private static final String YT_VISIONOS_UA =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
     private static final int MAX_AUDIO_BYTES = 25 * 1024 * 1024; // 25 MB safety cap
     private static final int MAX_COVER_BYTES = 2 * 1024 * 1024;  // 2 MB safety cap
+    private static final int MAX_JSON_BYTES = 5 * 1024 * 1024;   // 5 MB safety cap
+    private static final int CHUNK_BYTES = 1024 * 1024;          // 1 MB per range chunk
+
+    private String getPinnedSha256() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getString(KEY_PIN_SHA256, "");
+    }
 
     private class PulseTlsBridge {
         @JavascriptInterface
@@ -42,23 +56,174 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private class PulseMediaBridge {
-        private JSONObject resolveBestAudio(String videoId) throws Exception {
-            if (videoId == null || !videoId.matches("^[A-Za-z0-9_-]{11}$")) {
-                throw new IllegalArgumentException("Invalid YouTube video ID");
+    private class PulseLanBridge {
+        private HttpsURLConnection openPinnedHttps(String urlStr, String method, String bearerToken, int readTimeoutMs) throws Exception {
+            URL url = new URL(urlStr);
+            if (!"https".equalsIgnoreCase(url.getProtocol())) {
+                throw new SecurityException("HTTPS required for LAN sync");
             }
-            JSONObject client = new JSONObject();
-            client.put("clientName", "IOS");
-            client.put("clientVersion", "20.10.4");
-            client.put("deviceModel", "iPhone16,2");
-            client.put("hl", "en");
-            client.put("gl", "US");
+            String expectedHex = getPinnedSha256();
+            if (expectedHex == null || expectedHex.length() != 64) {
+                throw new SecurityException("Укажите 64-символьный TLS SHA-256 Pin сертификата ПК (или вставьте всю ссылку сопряжения).");
+            }
+            final byte[] expectedPin = hexToBytes(expectedHex);
 
+            X509TrustManager pinnedTm = new X509TrustManager() {
+                @Override
+                public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+
+                @Override
+                public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+                    if (chain == null || chain.length == 0 || chain[0] == null) {
+                        throw new CertificateException("Empty server certificate chain");
+                    }
+                    try {
+                        byte[] actual = MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded());
+                        if (!MessageDigest.isEqual(actual, expectedPin)) {
+                            throw new CertificateException("TLS SHA-256 Pin не совпадает с сертификатом ПК");
+                        }
+                    } catch (CertificateException ce) {
+                        throw ce;
+                    } catch (Exception e) {
+                        throw new CertificateException("Certificate pin check failed", e);
+                    }
+                }
+
+                @Override
+                public X509Certificate[] getAcceptedIssuers() {
+                    return new X509Certificate[0];
+                }
+            };
+
+            SSLContext sslCtx = SSLContext.getInstance("TLS");
+            sslCtx.init(null, new TrustManager[]{pinnedTm}, new SecureRandom());
+
+            HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
+            conn.setSSLSocketFactory(sslCtx.getSocketFactory());
+            // Hostname is a LAN IP; certificate authenticity is strictly enforced by the SHA-256 pin above.
+            conn.setHostnameVerifier((hostname, session) -> true);
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(readTimeoutMs);
+            if (bearerToken != null && !bearerToken.trim().isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + bearerToken.trim());
+            }
+            return conn;
+        }
+
+        @JavascriptInterface
+        public String requestJson(String method, String urlStr, String bearerToken, String bodyJson) {
+            try {
+                String m = (method == null || method.trim().isEmpty()) ? "GET" : method.trim().toUpperCase(Locale.ROOT);
+                HttpsURLConnection conn = openPinnedHttps(urlStr, m, bearerToken, 20000);
+                if ("POST".equals(m) || "PUT".equals(m)) {
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    byte[] reqBytes = (bodyJson != null ? bodyJson : "{}").getBytes(StandardCharsets.UTF_8);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(reqBytes);
+                    }
+                }
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                String respText = is != null ? readStreamText(is, MAX_JSON_BYTES) : "";
+                JSONObject out = new JSONObject();
+                out.put("ok", code >= 200 && code < 300);
+                out.put("status", code);
+                out.put("body", respText);
+                return out.toString();
+            } catch (Exception e) {
+                return buildErrorJson(e.getMessage() != null ? e.getMessage() : "LAN request failed");
+            }
+        }
+
+        @JavascriptInterface
+        public String downloadBase64(String urlStr, String bearerToken) {
+            try {
+                HttpsURLConnection conn = openPinnedHttps(urlStr, "GET", bearerToken, 45000);
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    return buildErrorJson("HTTP " + code);
+                }
+                String ct = conn.getContentType();
+                String mime = (ct != null && !ct.isEmpty()) ? ct.split(";")[0].trim() : "application/octet-stream";
+                byte[] data = readStreamBytes(conn.getInputStream(), MAX_AUDIO_BYTES);
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("mime", mime);
+                out.put("b64", Base64.encodeToString(data, Base64.NO_WRAP));
+                return out.toString();
+            } catch (Exception e) {
+                return buildErrorJson(e.getMessage() != null ? e.getMessage() : "LAN download failed");
+            }
+        }
+    }
+
+    private class PulseMediaBridge {
+        private volatile String cachedVisitorData = "";
+
+        private JSONObject buildVisionOsClient(String visitorData) throws Exception {
+            JSONObject client = new JSONObject();
+            client.put("clientName", "VISIONOS");
+            client.put("clientVersion", "1.02");
+            client.put("deviceMake", "Apple");
+            client.put("deviceModel", "RealityDevice17,1");
+            client.put("osName", "visionOS");
+            client.put("osVersion", "26.5.23O471");
+            client.put("hl", "en");
+            if (visitorData != null && !visitorData.isEmpty()) {
+                client.put("visitorData", visitorData);
+            }
+            return client;
+        }
+
+        private String fetchVisitorData(boolean forceRefresh) throws Exception {
+            if (!forceRefresh && cachedVisitorData != null && !cachedVisitorData.isEmpty()) {
+                return cachedVisitorData;
+            }
             JSONObject ctx = new JSONObject();
-            ctx.put("client", client);
+            ctx.put("client", buildVisionOsClient(""));
+            JSONObject body = new JSONObject();
+            body.put("context", ctx);
+
+            URL url = new URL("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("User-Agent", YT_VISIONOS_UA);
+            conn.setRequestProperty("X-YouTube-Client-Name", "101");
+            conn.setRequestProperty("X-YouTube-Client-Version", "1.02");
+
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            if (code == 200) {
+                String txt = readStreamText(conn.getInputStream(), 512 * 1024);
+                JSONObject j = new JSONObject(txt);
+                JSONObject rc = j.optJSONObject("responseContext");
+                if (rc != null) {
+                    String vd = rc.optString("visitorData", "");
+                    if (!vd.isEmpty()) {
+                        cachedVisitorData = vd;
+                        return vd;
+                    }
+                }
+            }
+            return cachedVisitorData;
+        }
+
+        private JSONObject resolveBestAudioOnce(String videoId, String visitorData) throws Exception {
+            JSONObject ctx = new JSONObject();
+            ctx.put("client", buildVisionOsClient(visitorData));
             JSONObject body = new JSONObject();
             body.put("videoId", videoId);
             body.put("context", ctx);
+            body.put("contentCheckOk", true);
+            body.put("racyCheckOk", true);
 
             URL url = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -67,11 +232,16 @@ public class MainActivity extends BridgeActivity {
             conn.setReadTimeout(15000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", YT_IOS_UA);
+            conn.setRequestProperty("User-Agent", YT_VISIONOS_UA);
+            conn.setRequestProperty("X-YouTube-Client-Name", "101");
+            conn.setRequestProperty("X-YouTube-Client-Version", "1.02");
+            conn.setRequestProperty("Origin", "https://www.youtube.com");
+            if (visitorData != null && !visitorData.isEmpty()) {
+                conn.setRequestProperty("X-Goog-Visitor-Id", visitorData);
+            }
 
-            byte[] reqBytes = body.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
-                os.write(reqBytes);
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
 
             int code = conn.getResponseCode();
@@ -123,69 +293,84 @@ public class MainActivity extends BridgeActivity {
             return res;
         }
 
-        private byte[] fetchBytes(String urlStr, int maxBytes) throws Exception {
-            URL url = new URL(urlStr);
-            if (!"https".equalsIgnoreCase(url.getProtocol())) {
-                throw new SecurityException("HTTPS required");
+        private JSONObject resolveBestAudio(String videoId) throws Exception {
+            if (videoId == null || !videoId.matches("^[A-Za-z0-9_-]{11}$")) {
+                throw new IllegalArgumentException("Invalid YouTube video ID");
             }
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(30000);
-            conn.setRequestProperty("User-Agent", YT_IOS_UA);
-            int code = conn.getResponseCode();
-            if (code != 200 && code != 206) {
-                throw new RuntimeException("HTTP " + code);
-            }
-            try (InputStream is = conn.getInputStream();
-                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[16384];
-                int n;
-                int total = 0;
-                while ((n = is.read(buf)) != -1) {
-                    total += n;
-                    if (total > maxBytes) {
-                        throw new RuntimeException("File exceeds safety size limit");
-                    }
-                    bos.write(buf, 0, n);
-                }
-                return bos.toByteArray();
+            String vd = fetchVisitorData(false);
+            try {
+                return resolveBestAudioOnce(videoId, vd);
+            } catch (Exception firstErr) {
+                String freshVd = fetchVisitorData(true);
+                return resolveBestAudioOnce(videoId, freshVd);
             }
         }
 
-        private String readStreamText(InputStream is, int maxBytes) throws Exception {
-            try (InputStream in = is; ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[8192];
-                int n;
-                int total = 0;
-                while ((n = in.read(buf)) != -1) {
-                    total += n;
-                    if (total > maxBytes) break;
-                    bos.write(buf, 0, n);
+        private byte[] fetchBytesFollowRedirects(String urlStr, int maxBytes) throws Exception {
+            String currentUrl = urlStr;
+            for (int hop = 0; hop < 5; hop++) {
+                URL url = new URL(currentUrl);
+                if (!"https".equalsIgnoreCase(url.getProtocol())) {
+                    throw new SecurityException("HTTPS required");
                 }
-                return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("User-Agent", YT_VISIONOS_UA);
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    if (loc == null || loc.isEmpty()) {
+                        throw new RuntimeException("Empty redirect");
+                    }
+                    currentUrl = new URL(url, loc).toString();
+                    continue;
+                }
+                if (code != 200 && code != 206) {
+                    conn.disconnect();
+                    throw new RuntimeException("HTTP " + code);
+                }
+                return readStreamBytes(conn.getInputStream(), maxBytes);
             }
+            throw new RuntimeException("Too many redirects");
+        }
+
+        private byte[] fetchAudioChunked(String baseUrl, long contentLength) throws Exception {
+            if (contentLength <= 0 || contentLength > MAX_AUDIO_BYTES) {
+                return fetchBytesFollowRedirects(baseUrl, MAX_AUDIO_BYTES);
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream((int) contentLength);
+            long start = 0;
+            String sep = baseUrl.contains("?") ? "&" : "?";
+            while (start < contentLength) {
+                long end = Math.min(contentLength - 1, start + CHUNK_BYTES - 1);
+                String chunkUrl = baseUrl + sep + "range=" + start + "-" + end;
+                byte[] part = fetchBytesFollowRedirects(chunkUrl, CHUNK_BYTES + 65536);
+                if (part.length == 0) break;
+                bos.write(part);
+                if (bos.size() > MAX_AUDIO_BYTES) {
+                    throw new RuntimeException("File exceeds safety size limit");
+                }
+                start = end + 1;
+            }
+            return bos.toByteArray();
         }
 
         @JavascriptInterface
         public String downloadYouTubeAudioBase64(String videoId) {
             try {
                 JSONObject meta = resolveBestAudio(videoId);
-                byte[] audioBytes = fetchBytes(meta.getString("url"), MAX_AUDIO_BYTES);
+                byte[] audioBytes = fetchAudioChunked(meta.getString("url"), meta.optLong("contentLength", 0));
                 JSONObject out = new JSONObject();
                 out.put("ok", true);
                 out.put("mime", meta.getString("mime"));
                 out.put("b64", Base64.encodeToString(audioBytes, Base64.NO_WRAP));
                 return out.toString();
             } catch (Exception e) {
-                try {
-                    JSONObject err = new JSONObject();
-                    err.put("ok", false);
-                    err.put("error", e.getMessage() != null ? e.getMessage() : "Download failed");
-                    return err.toString();
-                } catch (Exception ignored) {
-                    return "{\"ok\":false,\"error\":\"Download failed\"}";
-                }
+                return buildErrorJson(e.getMessage() != null ? e.getMessage() : "Download failed");
             }
         }
 
@@ -195,7 +380,7 @@ public class MainActivity extends BridgeActivity {
                 if (videoId == null || !videoId.matches("^[A-Za-z0-9_-]{11}$")) {
                     return "{\"ok\":false}";
                 }
-                byte[] img = fetchBytes("https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg", MAX_COVER_BYTES);
+                byte[] img = fetchBytesFollowRedirects("https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg", MAX_COVER_BYTES);
                 JSONObject out = new JSONObject();
                 out.put("ok", true);
                 out.put("mime", "image/jpeg");
@@ -204,6 +389,38 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 return "{\"ok\":false}";
             }
+        }
+    }
+
+    private static byte[] readStreamBytes(InputStream is, int maxBytes) throws Exception {
+        try (InputStream in = is; ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[16384];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > maxBytes) {
+                    throw new RuntimeException("File exceeds safety size limit");
+                }
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        }
+    }
+
+    private static String readStreamText(InputStream is, int maxBytes) throws Exception {
+        byte[] bytes = readStreamBytes(is, maxBytes);
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    private static String buildErrorJson(String msg) {
+        try {
+            JSONObject err = new JSONObject();
+            err.put("ok", false);
+            err.put("error", msg != null ? msg : "Error");
+            return err.toString();
+        } catch (Exception ignored) {
+            return "{\"ok\":false,\"error\":\"Error\"}";
         }
     }
 
@@ -229,13 +446,13 @@ public class MainActivity extends BridgeActivity {
             settings.setAllowUniversalAccessFromFileURLs(false);
 
             webView.addJavascriptInterface(new PulseTlsBridge(), "PulseTlsBridge");
+            webView.addJavascriptInterface(new PulseLanBridge(), "PulseLanBridge");
             webView.addJavascriptInterface(new PulseMediaBridge(), "PulseMediaBridge");
             webView.setWebViewClient(new BridgeWebViewClient(this.bridge) {
                 @Override
                 public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                     try {
-                        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-                        String expectedHex = prefs.getString(KEY_PIN_SHA256, "");
+                        String expectedHex = getPinnedSha256();
                         SslCertificate cert = error != null ? error.getCertificate() : null;
                         X509Certificate x509 = cert != null ? cert.getX509Certificate() : null;
                         if (expectedHex != null && expectedHex.length() == 64 && x509 != null) {
