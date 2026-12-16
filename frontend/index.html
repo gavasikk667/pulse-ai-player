@@ -588,6 +588,14 @@
         <div class="toolbar-row">
           <input id="lyrics-query-input" type="text" placeholder="Исполнитель - Трек" class="input" style="flex:1;padding:5px 8px;font-size:12px;" />
           <button id="btn-lyrics-search" class="btn btn-xs">Найти</button>
+          <button id="btn-lyrics-paste-toggle" class="btn btn-xs" title="Вставить точный текст (например с Genius) для 100% точного ИИ-караоке">Вставить текст</button>
+        </div>
+        <div id="lyrics-paste-box" class="hidden" style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+          <textarea id="lyrics-paste-input" class="input" rows="5" placeholder="Вставьте точный текст песни (например, с Genius) — ИИ привяжет каждую строчку к вокалу с 100% точностью..."></textarea>
+          <div class="toolbar-row" style="justify-content:flex-end;gap:6px;">
+            <button id="btn-lyrics-paste-cancel" class="btn btn-xs">Отмена</button>
+            <button id="btn-lyrics-paste-sync" class="btn btn-primary btn-xs">Синхронизировать ИИ</button>
+          </div>
         </div>
         <div id="lyrics-offset-bar" class="hidden lyrics-offset-row" style="flex-wrap:wrap;gap:6px;">
           <span title="Кликните правой кнопкой мыши по текущей строчке, чтобы мгновенно подстроить караоке">Тайминг (ПКМ по строке)</span>

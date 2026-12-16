@@ -47,8 +47,15 @@ class LyricsNetworkError(Exception):
     """Сетевая ошибка при загрузке текста."""
 
 
+_EMOJI_NOISE_RE = re.compile(
+    r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f\u200d]+|[=:;]-?[)D(]+",
+    flags=re.UNICODE,
+)
+
+
 def _strip_noise(text: str) -> str:
     s = str(text or "").strip()
+    s = _EMOJI_NOISE_RE.sub(" ", s)
     s = _BRACKET_NOISE_RE.sub(" ", s)
     s = _TAIL_NOISE_RE.sub("", s)
     s = re.sub(r"[\(\[\{]\s*[\)\]\}]", " ", s)

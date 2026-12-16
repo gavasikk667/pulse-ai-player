@@ -1271,7 +1271,28 @@
   document.getElementById("btn-hub-vote-up")?.addEventListener("click", () => sendHubVote(1));
   document.getElementById("btn-hub-vote-down")?.addEventListener("click", () => sendHubVote(-1));
   document.getElementById("btn-lyrics-resync-ai")?.addEventListener("click", () => {
-    runAiKaraokeSync(true);
+    runAiSyncForCurrentTrack(true);
+  });
+
+  document.getElementById("btn-lyrics-paste-toggle")?.addEventListener("click", () => {
+    const box = document.getElementById("lyrics-paste-box");
+    const inp = document.getElementById("lyrics-paste-input");
+    if (!box) return;
+    box.classList.toggle("hidden");
+    if (!box.classList.contains("hidden") && inp) inp.focus();
+  });
+  document.getElementById("btn-lyrics-paste-cancel")?.addEventListener("click", () => {
+    document.getElementById("lyrics-paste-box")?.classList.add("hidden");
+  });
+  document.getElementById("btn-lyrics-paste-sync")?.addEventListener("click", () => {
+    const inp = document.getElementById("lyrics-paste-input");
+    const pasted = (inp?.value || "").trim();
+    if (!pasted) {
+      showToast("Вставьте текст песни в поле выше.");
+      return;
+    }
+    document.getElementById("lyrics-paste-box")?.classList.add("hidden");
+    runAiSyncForCurrentTrack(true, pasted);
   });
 
   document.getElementById("btn-lyrics-sync-resume").addEventListener("click", () => {
@@ -1383,7 +1404,7 @@
     }
   }
 
-  async function runAiSyncForCurrentTrack() {
+  async function runAiSyncForCurrentTrack(forceRefresh = false, customPlainLyrics = "") {
     const track = getCurrentTrack();
     if (!track) {
       showToast("Сначала включите трек.");
@@ -1402,7 +1423,7 @@
     const linesEl = document.getElementById("lyrics-lines");
     const textEl = document.getElementById("lyrics-text");
     const metaEl = document.getElementById("lyrics-meta");
-    const plainLyrics = textEl.textContent || "";
+    const plainLyrics = (customPlainLyrics || "").trim() || (textEl.textContent || "");
 
     loadingTextEl.textContent = "Запуск ИИ-синхронизации...";
     progressBar.style.width = "0%";
@@ -1437,7 +1458,7 @@
           artist: track.artist || "",
           title: track.title || "",
           plain_lyrics: plainLyrics,
-          refresh: false,
+          refresh: Boolean(forceRefresh),
         }),
       });
 

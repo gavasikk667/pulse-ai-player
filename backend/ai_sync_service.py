@@ -464,11 +464,24 @@ def align_audio_file_sync(
                         lines = lines_full
             source_label = f"stable_align ({device})"
         else:
-            result = model.transcribe(audio_np, verbose=False)
+            result = model.transcribe(
+                audio_np,
+                vad=True,
+                vad_threshold=0.32,
+                condition_on_previous_text=False,
+                no_speech_threshold=0.55,
+                verbose=False,
+            )
+            hallucination_re = re.compile(
+                r"^(?:спокойная\s+музыка|весёлая\s+музыка|грустная\s+музыка|музыка|music|"
+                r"продолжение\s+следует|спасибо\s+за\s+просмотр|подписывайтесь\s+на\s+канал|"
+                r"субтитры.*|редактор\s+субтитров.*|thank\s+you\s+for\s+watching.*|[♪♫\.\s\-]+)$",
+                flags=re.IGNORECASE,
+            )
             lines = [
                 {"time": round(float(seg.start), 2), "text": (seg.text or "").strip()}
                 for seg in result.segments
-                if (seg.text or "").strip()
+                if (seg.text or "").strip() and not hallucination_re.match((seg.text or "").strip())
             ]
             source_label = f"stable_whisper ({device})"
     except Exception as exc:
