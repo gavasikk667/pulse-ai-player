@@ -10,8 +10,11 @@ import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.activity.result.ActivityResultLauncher;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
+import com.journeyapps.barcodescanner.ScanContract;
+import com.journeyapps.barcodescanner.ScanOptions;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -39,6 +42,7 @@ public class MainActivity extends BridgeActivity {
     private static final int MAX_COVER_BYTES = 2 * 1024 * 1024;  // 2 MB safety cap
     private static final int MAX_JSON_BYTES = 5 * 1024 * 1024;   // 5 MB safety cap
     private static final int CHUNK_BYTES = 1024 * 1024;          // 1 MB per range chunk
+    private ActivityResultLauncher<ScanOptions> qrLauncher;
 
     private String getPinnedSha256() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -53,6 +57,21 @@ public class MainActivity extends BridgeActivity {
             if (!clean.matches("^[0-9A-F]{64}$")) return;
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             prefs.edit().putString(KEY_PIN_SHA256, clean).apply();
+        }
+    }
+
+    private class PulseQrBridge {
+        @JavascriptInterface
+        public void scanQr() {
+            runOnUiThread(() -> {
+                if (qrLauncher == null) return;
+                ScanOptions opts = new ScanOptions();
+                opts.setDesiredBarcodeFormats(ScanOptions.QR_CODE);
+                opts.setPrompt("Наведите камеру на QR-код в Pulse на ПК");
+                opts.setBeepEnabled(false);
+                opts.setOrientationLocked(false);
+                qrLauncher.launch(opts);
+            });
         }
     }
 
@@ -436,6 +455,14 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        qrLauncher = registerForActivityResult(new ScanContract(), result -> {
+            if (result != null && result.getContents() != null && this.bridge != null && this.bridge.getWebView() != null) {
+                String jsArg = JSONObject.quote(result.getContents());
+                WebView wv = this.bridge.getWebView();
+                wv.post(() -> wv.evaluateJavascript(
+                        "window.__onPulseQrScanned && window.__onPulseQrScanned(" + jsArg + ");", null));
+            }
+        });
         super.onCreate(savedInstanceState);
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView webView = this.bridge.getWebView();
@@ -446,6 +473,7 @@ public class MainActivity extends BridgeActivity {
             settings.setAllowUniversalAccessFromFileURLs(false);
 
             webView.addJavascriptInterface(new PulseTlsBridge(), "PulseTlsBridge");
+            webView.addJavascriptInterface(new PulseQrBridge(), "PulseQrBridge");
             webView.addJavascriptInterface(new PulseLanBridge(), "PulseLanBridge");
             webView.addJavascriptInterface(new PulseMediaBridge(), "PulseMediaBridge");
             webView.setWebViewClient(new BridgeWebViewClient(this.bridge) {

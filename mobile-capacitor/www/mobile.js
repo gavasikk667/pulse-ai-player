@@ -1150,44 +1150,77 @@
   if (pcTokInput) pcTokInput.value = localStorage.getItem(PC_TOKEN_KEY) || "";
   if (pcPinInput) pcPinInput.value = localStorage.getItem(PC_PIN_KEY) || "";
 
-  document.getElementById("btn-save-pc-url").addEventListener("click", async () => {
-    let rawUrl = document.getElementById("pc-url-input").value.trim();
-    let tok = (pcTokInput?.value || "").trim();
-    let pin = (pcPinInput?.value || "").trim().toUpperCase();
+  async function applyPairingFromInput(rawUrl, tok, pin, autoSync = false) {
+    let cleanUrl = (rawUrl || "").trim();
+    let cleanTok = (tok || "").trim();
+    let cleanPin = (pin || "").trim().toUpperCase();
 
     // Умный разбор полной ссылки сопряжения (https://IP:8766/mobile#token=...&pin=...)
-    if (rawUrl) {
+    if (cleanUrl) {
       try {
-        const parsed = new URL(rawUrl);
+        const parsed = new URL(cleanUrl);
         if (parsed.hash && parsed.hash.length > 1) {
           const hp = new URLSearchParams(parsed.hash.slice(1));
           const hTok = (hp.get("token") || "").trim();
           const hPin = (hp.get("pin") || "").trim().toUpperCase();
-          if (hTok && !tok) tok = hTok;
-          if (hPin && /^[0-9A-F]{64}$/.test(hPin) && !pin) pin = hPin;
+          if (hTok) cleanTok = hTok;
+          if (hPin && /^[0-9A-F]{64}$/.test(hPin)) cleanPin = hPin;
         }
-        rawUrl = parsed.origin;
+        cleanUrl = parsed.origin;
       } catch {}
     }
 
-    const v = rawUrl.replace(/\/+$/, "");
+    const v = cleanUrl.replace(/\/+$/, "");
     if (v) {
       state.pcUrl = v;
       localStorage.setItem(PC_URL_KEY, v);
       document.getElementById("pc-url-input").value = v;
     }
-    if (tok) {
-      localStorage.setItem(PC_TOKEN_KEY, tok);
-      if (pcTokInput) pcTokInput.value = tok;
+    if (cleanTok) {
+      localStorage.setItem(PC_TOKEN_KEY, cleanTok);
+      if (pcTokInput) pcTokInput.value = cleanTok;
     }
-    if (pin) {
-      localStorage.setItem(PC_PIN_KEY, pin);
-      if (pcPinInput) pcPinInput.value = pin;
+    if (cleanPin) {
+      localStorage.setItem(PC_PIN_KEY, cleanPin);
+      if (pcPinInput) pcPinInput.value = cleanPin;
       applyNativeTlsPin();
     }
     const ok = await checkPcConnection();
-    toast(ok ? "ПК подключён по защищённому Wi-Fi!" : "Настройки сохранены (ПК пока недоступен — проверьте IP, токен и SHA-256 Pin)");
+    if (ok) {
+      toast(autoSync ? "QR считан! ПК подключён — запускаю синхронизацию..." : "ПК подключён по защищённому Wi-Fi!");
+      if (autoSync) {
+        document.getElementById("btn-sync-all")?.click();
+      }
+    } else {
+      toast("Настройки сохранены (ПК пока недоступен — убедитесь, что телефон и ПК в одном Wi-Fi и на ПК включена синхронизация)");
+    }
+  }
+
+  document.getElementById("btn-save-pc-url").addEventListener("click", async () => {
+    await applyPairingFromInput(
+      document.getElementById("pc-url-input").value,
+      pcTokInput?.value || "",
+      pcPinInput?.value || "",
+      false
+    );
   });
+
+  document.getElementById("btn-scan-qr")?.addEventListener("click", () => {
+    if (window.PulseQrBridge && typeof window.PulseQrBridge.scanQr === "function") {
+      window.PulseQrBridge.scanQr();
+    } else {
+      toast("Сканер QR доступен в приложении Pulse.apk");
+    }
+  });
+
+  window.__onPulseQrScanned = async (rawText) => {
+    const s = String(rawText || "").trim();
+    if (!s || !/^https?:\/\//i.test(s)) {
+      toast("QR-код не является ссылкой сопряжения Pulse");
+      return;
+    }
+    await applyPairingFromInput(s, "", "", true);
+  };
 
   document.getElementById("btn-sync-all").addEventListener("click", async () => {
     const btn = document.getElementById("btn-sync-all");
