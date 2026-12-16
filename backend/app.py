@@ -157,7 +157,8 @@ async def add_security_headers(request: Request, call_next):
     client_ip = request.client.host if request.client else "unknown"
 
     if request.method != "OPTIONS" and path.startswith("/api/") and path not in _PUBLIC_PATHS:
-        if _is_rate_limited_auth(client_ip):
+        is_loopback = client_ip in ("127.0.0.1", "::1", "localhost")
+        if not is_loopback and _is_rate_limited_auth(client_ip):
             return JSONResponse(
                 {"detail": "Too many failed authentication attempts. Try again later."},
                 status_code=429,
@@ -173,7 +174,8 @@ async def add_security_headers(request: Request, call_next):
             provided = request.query_params.get("token", "").strip()
 
         if not provided or not secrets.compare_digest(provided, expected):
-            _record_auth_fail(client_ip)
+            if not is_loopback:
+                _record_auth_fail(client_ip)
             return JSONResponse(
                 {"detail": "Unauthorized"},
                 status_code=401,

@@ -81,7 +81,8 @@ def generate_qr_svg(url: str) -> str:
 
     qr = segno.make(url, error="m")
     buf = io.BytesIO()
-    qr.save(buf, kind="svg", scale=4, border=2, dark="#ececec", light="#141414", xmldecl=False)
+    # Классический контраст (чёрное на белом + quiet zone 4) для мгновенного сканирования камерой Android/ZXing
+    qr.save(buf, kind="svg", scale=5, border=4, dark="#000000", light="#ffffff", xmldecl=False)
     return buf.getvalue().decode("utf-8")
 
 
