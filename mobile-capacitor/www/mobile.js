@@ -175,20 +175,20 @@
     const dot = document.getElementById("net-dot");
     const txt = document.getElementById("net-text");
     if (!state.pcUrl) {
-      dot.classList.remove("on");
-      txt.textContent = "Офлайн";
+      if (dot) dot.classList.remove("on");
+      if (txt) txt.textContent = "Офлайн";
       return false;
     }
     try {
       const data = await pcRequestJson("GET", "/api/health");
       if (data && data.status === "ok") {
-        dot.classList.add("on");
-        txt.textContent = "ПК по Wi-Fi";
+        if (dot) dot.classList.add("on");
+        if (txt) txt.textContent = "ПК по Wi-Fi";
         return true;
       }
     } catch {}
-    dot.classList.remove("on");
-    txt.textContent = "Офлайн";
+    if (dot) dot.classList.remove("on");
+    if (txt) txt.textContent = "Офлайн";
     return false;
   }
 
@@ -2429,18 +2429,19 @@
   document.getElementById("m-sheet-tab-player")?.addEventListener("click", () => switchZenSheetSubtab("player"));
   document.getElementById("m-sheet-tab-eq")?.addEventListener("click", () => switchZenSheetSubtab("eq"));
   document.getElementById("m-zen-close")?.addEventListener("click", closeZenOverlay);
-  document.getElementById("m-zen-clean-btn")?.addEventListener("click", () => {
+  document.getElementById("m-zen-clean-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
     const ov = document.getElementById("m-zen-overlay");
     if (!ov) return;
     switchZenSheetSubtab("player");
     ov.classList.add("clean-mode");
-    toast("Нажмите на обложку, чтобы вернуть кнопки");
+    toast("Нажмите в любом месте экрана, чтобы вернуть кнопки");
   });
-  document.getElementById("m-zen-cover-wrap")?.addEventListener("click", () => {
+  document.getElementById("m-zen-overlay")?.addEventListener("click", (e) => {
     const ov = document.getElementById("m-zen-overlay");
-    if (ov && ov.classList.contains("clean-mode")) {
-      ov.classList.remove("clean-mode");
-    }
+    if (!ov || !ov.classList.contains("clean-mode")) return;
+    if (e.target && e.target.closest && e.target.closest(".lyric-line")) return;
+    ov.classList.remove("clean-mode");
   });
   document.getElementById("m-zen-play")?.addEventListener("click", () => {
     if (!state.queue.length) return;
