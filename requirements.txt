@@ -1,6 +1,6 @@
 # Pulse AI Player — pinned core dependencies (PyPI, HTTPS only)
 fastapi==0.168.0
-uvicorn[standard]==0.56.0
+uvicorn[standard]==0.58.0
 yt-dlp==2026.12.12
 httpx[socks]==0.29.0
 pywebview==6.2.1
