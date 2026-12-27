@@ -1,4 +1,4 @@
 # Pulse Community Lyrics Hub — pinned dependencies
-fastapi==0.168.0
+fastapi==0.168.4
 uvicorn[standard]==0.56.0
 pydantic==2.14.4
